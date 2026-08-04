@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\PaymentsPayPal;
 
+use Rasuvaeff\Payments\ProviderEventType;
 use Rasuvaeff\Payments\WebhookEventRecognizerInterface;
-use Rasuvaeff\PaymentsContracts\ProviderEventType;
 use Rasuvaeff\PaymentsPayPal\Internal\PayPalProvider;
 
 /** @api */

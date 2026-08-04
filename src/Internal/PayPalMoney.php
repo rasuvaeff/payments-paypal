@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Rasuvaeff\PaymentsPayPal\Internal;
 
 use Rasuvaeff\Payments\MalformedResponseException;
-use Rasuvaeff\PaymentsContracts\Money;
+use Rasuvaeff\Payments\Money;
 
 /** @internal */
 final class PayPalMoney

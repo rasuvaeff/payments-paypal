@@ -6,23 +6,23 @@ namespace Rasuvaeff\PaymentsPayPal\Tests;
 
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7\Response;
+use Rasuvaeff\Payments\CapturePaymentRequest;
+use Rasuvaeff\Payments\CreatePaymentRequest;
+use Rasuvaeff\Payments\CreateRefundRequest;
 use Rasuvaeff\Payments\JsonRequestBuilder;
-use Rasuvaeff\PaymentsContracts\CapturePaymentRequest;
-use Rasuvaeff\PaymentsContracts\CreatePaymentRequest;
-use Rasuvaeff\PaymentsContracts\CreateRefundRequest;
-use Rasuvaeff\PaymentsContracts\Money;
-use Rasuvaeff\PaymentsContracts\OperationId;
-use Rasuvaeff\PaymentsContracts\PaymentMethodReference;
-use Rasuvaeff\PaymentsContracts\PaymentReference;
-use Rasuvaeff\PaymentsContracts\PaymentState;
-use Rasuvaeff\PaymentsContracts\RetrievePaymentRequest;
-use Rasuvaeff\PaymentsContracts\RetrieveRefundRequest;
-use Rasuvaeff\PaymentsContractTests\CaptureGatewayAssertions;
-use Rasuvaeff\PaymentsContractTests\PaymentGatewayAssertions;
-use Rasuvaeff\PaymentsContractTests\RefundGatewayAssertions;
+use Rasuvaeff\Payments\Money;
+use Rasuvaeff\Payments\OperationId;
+use Rasuvaeff\Payments\PaymentMethodReference;
+use Rasuvaeff\Payments\PaymentReference;
+use Rasuvaeff\Payments\PaymentState;
+use Rasuvaeff\Payments\RetrievePaymentRequest;
+use Rasuvaeff\Payments\RetrieveRefundRequest;
 use Rasuvaeff\PaymentsPayPal\PayPalGateway;
 use Rasuvaeff\PaymentsPayPal\PayPalGatewayConfig;
 use Rasuvaeff\PaymentsPayPal\PayPalResponseDecoder;
+use Rasuvaeff\PaymentsTesting\CaptureGatewayAssertions;
+use Rasuvaeff\PaymentsTesting\PaymentGatewayAssertions;
+use Rasuvaeff\PaymentsTesting\RefundGatewayAssertions;
 use Testo\Assert;
 use Testo\Codecov\Covers;
 use Testo\Expect;
@@ -71,7 +71,7 @@ final class PayPalGatewayTest
         Assert::true($gateway->capabilities()->all() !== []);
 
         Expect::exception(\InvalidArgumentException::class);
-        $gateway->retrievePayment(new RetrievePaymentRequest(operationId: new OperationId(value: 'x'), payment: new PaymentReference(provider: new \Rasuvaeff\PaymentsContracts\PaymentProvider(value: 'stripe'), id: 'ORDER_1', kind: 'order')));
+        $gateway->retrievePayment(new RetrievePaymentRequest(operationId: new OperationId(value: 'x'), payment: new PaymentReference(provider: new \Rasuvaeff\Payments\PaymentProvider(value: 'stripe'), id: 'ORDER_1', kind: 'order')));
     }
 
     private function gateway(QueueTransport $transport, ?PayPalGatewayConfig $config = null): PayPalGateway

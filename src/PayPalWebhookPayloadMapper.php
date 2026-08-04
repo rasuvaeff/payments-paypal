@@ -5,12 +5,12 @@ declare(strict_types=1);
 namespace Rasuvaeff\PaymentsPayPal;
 
 use Rasuvaeff\Payments\MalformedResponseException;
+use Rasuvaeff\Payments\ObservedPaymentEvent;
+use Rasuvaeff\Payments\PaymentReference;
+use Rasuvaeff\Payments\ProviderEventType;
 use Rasuvaeff\Payments\UnsupportedWebhookEventException;
 use Rasuvaeff\Payments\WebhookInput;
 use Rasuvaeff\Payments\WebhookPayloadMapperInterface;
-use Rasuvaeff\PaymentsContracts\ObservedPaymentEvent;
-use Rasuvaeff\PaymentsContracts\PaymentReference;
-use Rasuvaeff\PaymentsContracts\ProviderEventType;
 use Rasuvaeff\PaymentsPayPal\Internal\PayPalPayload;
 use Rasuvaeff\PaymentsPayPal\Internal\PayPalProvider;
 use Rasuvaeff\PaymentsPayPal\Internal\PayPalResponseMapper;
