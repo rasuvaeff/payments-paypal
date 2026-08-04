@@ -1,0 +1,125 @@
+{
+    "name": "rasuvaeff/payments-paypal",
+    "description": "PayPal Orders, captures, refunds and webhooks adapter for rasuvaeff/payments",
+    "license": "BSD-3-Clause",
+    "type": "library",
+    "keywords": [
+        "payments",
+        "paypal",
+        "webhook"
+    ],
+    "authors": [
+        {
+            "name": "Victor Razuvaev",
+            "email": "rasuvaeff@gmail.com"
+        }
+    ],
+    "homepage": "https://github.com/rasuvaeff/payments-paypal",
+    "support": {
+        "issues": "https://github.com/rasuvaeff/payments-paypal/issues",
+        "source": "https://github.com/rasuvaeff/payments-paypal"
+    },
+    "require": {
+        "php": "8.3 - 8.5",
+        "ext-filter": "*",
+        "psr/clock": "^1.0",
+        "psr/http-message": "^2.0",
+        "rasuvaeff/payments": "^0.1",
+        "rasuvaeff/payments-contracts": "^0.1"
+    },
+    "require-dev": {
+        "ergebnis/composer-normalize": "^2.51",
+        "friendsofphp/php-cs-fixer": "^3.95",
+        "infection/infection": "^0.33",
+        "maglnet/composer-require-checker": "^4.17",
+        "nyholm/psr7": "^1.8",
+        "rasuvaeff/payments-contract-tests": "^0.1",
+        "rector/rector": "^2.4",
+        "roave/backward-compatibility-check": "^8.0",
+        "testo/bridge-infection": "^0.1.6",
+        "testo/testo": "^0.10.25",
+        "vimeo/psalm": "^6.16"
+    },
+    "repositories": [
+        {
+            "type": "path",
+            "url": "../payments-contracts",
+            "options": {
+                "symlink": false,
+                "versions": {
+                    "rasuvaeff/payments-contracts": "0.1.0"
+                }
+            }
+        },
+        {
+            "type": "path",
+            "url": "../payments",
+            "options": {
+                "symlink": false,
+                "versions": {
+                    "rasuvaeff/payments": "0.1.0"
+                }
+            }
+        },
+        {
+            "type": "path",
+            "url": "../payments-contract-tests",
+            "options": {
+                "symlink": false,
+                "versions": {
+                    "rasuvaeff/payments-contract-tests": "0.1.0"
+                }
+            }
+        }
+    ],
+    "autoload": {
+        "psr-4": {
+            "Rasuvaeff\\PaymentsPayPal\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Rasuvaeff\\PaymentsPayPal\\Benchmarks\\": "benchmarks/",
+            "Rasuvaeff\\PaymentsPayPal\\Tests\\": "tests/"
+        }
+    },
+    "config": {
+        "allow-plugins": {
+            "ergebnis/composer-normalize": true,
+            "infection/extension-installer": true
+        },
+        "platform": {
+            "ext-bcmath": "1.0.0",
+            "ext-intl": "1.0.0"
+        },
+        "sort-packages": true
+    },
+    "scripts": {
+        "bc-check": "sh -c 'git config --global --add safe.directory /app 2>/dev/null || true; if [ \"$#\" -gt 0 ]; then roave-backward-compatibility-check \"$@\"; exit $?; fi; LATEST=$(git describe --tags --abbrev=0 2>/dev/null || true); if [ -n \"$LATEST\" ]; then roave-backward-compatibility-check --from=\"$LATEST\"; else echo \"No previous tag - skipping BC check\"; fi' --",
+        "bench": "testo --suite=Benchmarks -vv",
+        "build": [
+            "@composer validate --strict",
+            "@composer normalize --dry-run",
+            "@require-checker",
+            "@cs",
+            "@psalm",
+            "@test"
+        ],
+        "cs": "php-cs-fixer fix --dry-run --diff --config=.php-cs-fixer.php",
+        "cs:fix": "php-cs-fixer fix --diff --config=.php-cs-fixer.php",
+        "mutation": "infection --threads=max",
+        "psalm": "psalm --no-cache",
+        "rector": "rector process --dry-run",
+        "rector:fix": "rector process",
+        "release-check": [
+            "@build",
+            "@rector",
+            "@bc-check"
+        ],
+        "require-checker": "composer-require-checker check composer.json",
+        "test": "testo --suite=Unit",
+        "test:coverage": "testo --suite=Unit --coverage --coverage-clover=build/coverage.xml",
+        "test:coverage:ci": "testo --suite=Unit --coverage-clover=build/coverage.xml",
+        "test:integration": "testo --suite=Integration"
+    }
+}

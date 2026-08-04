@@ -1,0 +1,1 @@
+{"id":"ORDER_COMPLETED_1","status":"COMPLETED","purchase_units":[{"amount":{"currency_code":"USD","value":"25.99"},"payments":{"captures":[{"id":"CAPTURE_1","status":"COMPLETED","amount":{"currency_code":"USD","value":"25.99"},"create_time":"2026-08-04T10:01:00Z","update_time":"2026-08-04T10:01:00Z"}]}}],"create_time":"2026-08-04T10:00:00Z","update_time":"2026-08-04T10:01:00Z"}

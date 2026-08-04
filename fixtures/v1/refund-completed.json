@@ -1,0 +1,1 @@
+{"id":"REFUND_1","status":"COMPLETED","amount":{"currency_code":"USD","value":"10.00"},"create_time":"2026-08-04T10:02:00Z","update_time":"2026-08-04T10:02:00Z","links":[{"rel":"up","href":"https://api-m.paypal.com/v2/payments/captures/CAPTURE_1"}]}

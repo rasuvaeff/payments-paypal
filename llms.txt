@@ -1,0 +1,18 @@
+# payments-paypal
+
+Install: `composer require rasuvaeff/payments-paypal`
+
+## Rules
+
+- Orders use `PaymentReference(kind: 'order')`; capture results use `kind: 'capture'`.
+- Refunds require a PayPal capture reference.
+- Use integer `Money`; the adapter performs ISO exponent conversion without floats.
+- Production webhooks require `PayPalApiWebhookVerifier` and exact raw body bytes.
+
+## API
+
+`PayPalGateway` implements `PaymentGatewayInterface`, `CaptureGatewayInterface`,
+and `RefundGatewayInterface`. `PayPalOAuthTokenProvider` exchanges
+`PayPalCredentials`; cache it with an expiry-aware decorator. Webhook components:
+`PayPalWebhookValidator`, `PayPalWebhookEventTypeExtractor`,
+`PayPalWebhookEventRecognizer`, `PayPalWebhookPayloadMapper`.

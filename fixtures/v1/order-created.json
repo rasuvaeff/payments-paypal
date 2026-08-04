@@ -1,0 +1,1 @@
+{"id":"ORDER_CREATED_1","status":"CREATED","purchase_units":[{"amount":{"currency_code":"USD","value":"25.99"}}],"create_time":"2026-08-04T10:00:00Z","update_time":"2026-08-04T10:00:00Z","links":[{"rel":"approve","href":"https://www.paypal.com/checkoutnow?token=ORDER_CREATED_1"}]}
