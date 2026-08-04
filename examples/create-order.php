@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-use Rasuvaeff\PaymentsContracts\CreatePaymentRequest;
-use Rasuvaeff\PaymentsContracts\Money;
-use Rasuvaeff\PaymentsContracts\OperationId;
-use Rasuvaeff\PaymentsContracts\PaymentMethodReference;
+use Rasuvaeff\Payments\CreatePaymentRequest;
+use Rasuvaeff\Payments\Money;
+use Rasuvaeff\Payments\OperationId;
+use Rasuvaeff\Payments\PaymentMethodReference;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
 

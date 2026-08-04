@@ -5,7 +5,7 @@ Guidance for AI agents working on this package. Read before changing code.
 ## What this is
 
 `rasuvaeff/payments-paypal` adapts PayPal Orders, captures, refunds and webhooks
-to `Rasuvaeff\PaymentsContracts` without the PayPal SDK.
+to `Rasuvaeff\Payments` without the PayPal SDK.
 
 ## Golden rules
 
