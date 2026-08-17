@@ -21,12 +21,12 @@ final readonly class PayPalWebhookPayloadMapper implements WebhookPayloadMapperI
     #[\Override]
     public function map(WebhookInput $input, ProviderEventType $type): ObservedPaymentEvent
     {
-        if ($type->provider != PayPalProvider::get()) {
+        if ($type->provider->value !== PayPalProvider::get()->value) {
             throw new \InvalidArgumentException('PayPal webhook mapper requires the paypal provider');
         }
 
         try {
-            $decoded = json_decode($input->rawBody, false, 512, JSON_THROW_ON_ERROR);
+            $decoded = json_decode($input->rawBody, associative: false, depth: 512, flags: JSON_THROW_ON_ERROR);
         } catch (\JsonException $exception) {
             throw new MalformedResponseException('PayPal webhook body is not valid JSON', previous: $exception);
         }

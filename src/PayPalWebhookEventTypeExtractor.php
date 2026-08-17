@@ -14,7 +14,7 @@ final readonly class PayPalWebhookEventTypeExtractor implements WebhookEventType
     public function extract(WebhookInput $input): ?string
     {
         try {
-            $decoded = json_decode($input->rawBody, false, 512, JSON_THROW_ON_ERROR);
+            $decoded = json_decode($input->rawBody, associative: false, depth: 512, flags: JSON_THROW_ON_ERROR);
         } catch (\JsonException) {
             return null;
         }

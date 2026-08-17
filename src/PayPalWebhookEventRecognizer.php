@@ -22,7 +22,7 @@ final readonly class PayPalWebhookEventRecognizer implements WebhookEventRecogni
     #[\Override]
     public function recognize(string $providerEventType): ?ProviderEventType
     {
-        if (!in_array($providerEventType, self::SUPPORTED, true)) {
+        if (!in_array($providerEventType, self::SUPPORTED, strict: true)) {
             return null;
         }
 

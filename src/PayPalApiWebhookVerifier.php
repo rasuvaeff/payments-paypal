@@ -49,7 +49,7 @@ final readonly class PayPalApiWebhookVerifier implements PayPalWebhookVerifierIn
         }
 
         try {
-            $event = json_decode($input->rawBody, true, 512, JSON_THROW_ON_ERROR);
+            $event = json_decode($input->rawBody, associative: true, depth: 512, flags: JSON_THROW_ON_ERROR);
         } catch (\JsonException) {
             return false;
         }

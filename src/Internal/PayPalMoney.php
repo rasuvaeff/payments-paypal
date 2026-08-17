@@ -48,11 +48,11 @@ final class PayPalMoney
 
     private static function exponent(string $currency): int
     {
-        if (in_array($currency, self::ZERO_EXPONENT, true)) {
+        if (in_array($currency, self::ZERO_EXPONENT, strict: true)) {
             return 0;
         }
 
-        return in_array($currency, self::THREE_EXPONENT, true) ? 3 : 2;
+        return in_array($currency, self::THREE_EXPONENT, strict: true) ? 3 : 2;
     }
 
     private function __construct() {}

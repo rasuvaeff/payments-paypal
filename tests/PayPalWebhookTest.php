@@ -10,6 +10,7 @@ use Rasuvaeff\Payments\InvalidWebhook;
 use Rasuvaeff\Payments\JsonRequestBuilder;
 use Rasuvaeff\Payments\PaymentProvider;
 use Rasuvaeff\Payments\PaymentState;
+use Rasuvaeff\Payments\ProviderEventType;
 use Rasuvaeff\Payments\ValidWebhook;
 use Rasuvaeff\Payments\WebhookInput;
 use Rasuvaeff\PaymentsPayPal\PayPalApiWebhookVerifier;
@@ -21,6 +22,8 @@ use Rasuvaeff\PaymentsPayPal\PayPalWebhookValidator;
 use Rasuvaeff\PaymentsPayPal\PayPalWebhookVerifierInterface;
 use Testo\Assert;
 use Testo\Codecov\Covers;
+use Testo\Data\DataProvider;
+use Testo\Expect;
 use Testo\Test;
 
 #[Test]
@@ -44,7 +47,7 @@ final class PayPalWebhookTest
         Assert::instanceOf($validation, ValidWebhook::class);
         $extractor = new PayPalWebhookEventTypeExtractor();
         $type = (new PayPalWebhookEventRecognizer())->recognize(providerEventType: $extractor->extract(input: $input) ?? '');
-        Assert::true($type !== null);
+        Assert::true($type instanceof ProviderEventType);
         $event = (new PayPalWebhookPayloadMapper())->map(input: $input, type: $type ?? throw new \LogicException());
         Assert::same($event->providerEventId, 'WH_EVENT_1');
         Assert::same($event->payment->kind, 'capture');
@@ -57,8 +60,296 @@ final class PayPalWebhookTest
         $transport = new QueueTransport(new Response(status: 200, body: '{"verification_status":"SUCCESS"}'));
         $verifier = new PayPalApiWebhookVerifier(webhookId: 'WH_ID_1', accessTokenProvider: new FixedTokenProvider(), transport: $transport, requestBuilder: new JsonRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder());
         Assert::true($verifier->verify(input: $this->input()));
-        Assert::string((string) $transport->requests[0]->getBody())->contains('"webhook_id":"WH_ID_1"');
-        Assert::string((string) $transport->requests[0]->getBody())->contains('"webhook_event"');
+
+        $request = $transport->requests[0];
+        Assert::same($request->getMethod(), 'POST');
+        Assert::same((string) $request->getUri(), 'https://api-m.paypal.com/v1/notifications/verify-webhook-signature');
+        Assert::same($request->getHeaderLine('Authorization'), 'Bearer test-access-token');
+        /** @var array<string, mixed> $body */
+        $body = json_decode((string) $request->getBody(), associative: true);
+        Assert::same($body, [
+            'auth_algo' => 'SHA256withRSA',
+            'cert_url' => 'https://api.paypal.com/cert.pem',
+            'transmission_id' => 'transmission-1',
+            'transmission_sig' => 'signature-1',
+            'transmission_time' => '2026-08-04T10:01:00Z',
+            'webhook_id' => 'WH_ID_1',
+            'webhook_event' => ['id' => 'WH_EVENT_1', 'event_type' => 'PAYMENT.CAPTURE.COMPLETED', 'create_time' => '2026-08-04T10:01:00Z', 'resource' => ['id' => 'CAPTURE_1', 'status' => 'COMPLETED', 'amount' => ['currency_code' => 'USD', 'value' => '25.99']]],
+        ]);
+    }
+
+    public function networkVerifierAcceptsOnlySuccessfulVerification(): void
+    {
+        $verifier = fn(string $body) => new PayPalApiWebhookVerifier(
+            webhookId: 'WH_ID_1',
+            accessTokenProvider: new FixedTokenProvider(),
+            transport: new QueueTransport(new Response(status: 200, body: $body)),
+            requestBuilder: new JsonRequestBuilder(requestFactory: new Psr17Factory(), streamFactory: new Psr17Factory()),
+            responseDecoder: new PayPalResponseDecoder(),
+        );
+
+        Assert::false($verifier('{"verification_status":"FAILURE"}')->verify(input: $this->input()));
+        Assert::false($verifier('{}')->verify(input: $this->input()));
+    }
+
+    #[DataProvider('verifierRejectionProvider')]
+    public function networkVerifierRejectsMalformedTransmissions(callable $input): void
+    {
+        $factory = new Psr17Factory();
+        $verifier = new PayPalApiWebhookVerifier(
+            webhookId: 'WH_ID_1',
+            accessTokenProvider: new FixedTokenProvider(),
+            transport: new QueueTransport(),
+            requestBuilder: new JsonRequestBuilder(requestFactory: $factory, streamFactory: $factory),
+            responseDecoder: new PayPalResponseDecoder(),
+        );
+
+        Assert::false($verifier->verify(input: $input()));
+    }
+
+    public static function verifierRejectionProvider(): iterable
+    {
+        $base = static fn(array $overrides): WebhookInput => new WebhookInput(
+            rawBody: '{"id":"WH_EVENT_1"}',
+            provider: new PaymentProvider(value: 'paypal'),
+            headers: array_merge([
+                'PayPal-Auth-Algo' => 'SHA256withRSA',
+                'PayPal-Cert-Url' => 'https://api.paypal.com/cert.pem',
+                'PayPal-Transmission-Id' => 'transmission-1',
+                'PayPal-Transmission-Sig' => 'signature-1',
+                'PayPal-Transmission-Time' => '2026-08-04T10:01:00Z',
+            ], $overrides),
+        );
+
+        yield 'foreign provider' => [static fn(): WebhookInput => new WebhookInput(rawBody: '{"id":"WH_EVENT_1"}', provider: new PaymentProvider(value: 'stripe'), headers: [])];
+        yield 'missing auth algo' => [static fn(): WebhookInput => $base(['PayPal-Auth-Algo' => []])];
+        yield 'missing cert url' => [static fn(): WebhookInput => $base(['PayPal-Cert-Url' => []])];
+        yield 'missing transmission id' => [static fn(): WebhookInput => $base(['PayPal-Transmission-Id' => []])];
+        yield 'missing transmission sig' => [static fn(): WebhookInput => $base(['PayPal-Transmission-Sig' => []])];
+        yield 'missing transmission time' => [static fn(): WebhookInput => $base(['PayPal-Transmission-Time' => []])];
+        yield 'empty header value' => [static fn(): WebhookInput => $base(['PayPal-Transmission-Sig' => ''])];
+        yield 'duplicated header value' => [static fn(): WebhookInput => $base(['PayPal-Transmission-Sig' => ['signature-1', 'signature-2']])];
+        yield 'oversized header value' => [static fn(): WebhookInput => $base(['PayPal-Transmission-Sig' => str_repeat('a', 4097)])];
+        yield 'malformed body' => [static fn(): WebhookInput => new WebhookInput(rawBody: 'not json', provider: new PaymentProvider(value: 'paypal'), headers: $base([])->headers())];
+        yield 'list body' => [static fn(): WebhookInput => new WebhookInput(rawBody: '[1,2]', provider: new PaymentProvider(value: 'paypal'), headers: $base([])->headers())];
+    }
+
+    public function networkVerifierContinuesOnlyForPayPalTransmissions(): void
+    {
+        $factory = new Psr17Factory();
+        $transport = new QueueTransport(new Response(status: 200, body: '{"verification_status":"SUCCESS"}'));
+        $verifier = new PayPalApiWebhookVerifier(webhookId: 'WH_ID_1', accessTokenProvider: new FixedTokenProvider(), transport: $transport, requestBuilder: new JsonRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder());
+
+        Assert::false($verifier->verify(input: new WebhookInput(rawBody: '{"id":"WH_EVENT_1"}', provider: new PaymentProvider(value: 'stripe'), headers: $this->input()->headers())));
+        Assert::same(count($transport->requests), 0);
+    }
+
+    public function networkVerifierAcceptsBoundaryHeaderAndBodySizes(): void
+    {
+        $factory = new Psr17Factory();
+        $transport = new QueueTransport(new Response(status: 200, body: '{"verification_status":"SUCCESS"}'));
+        $verifier = new PayPalApiWebhookVerifier(webhookId: str_repeat('w', 255), accessTokenProvider: new FixedTokenProvider(), transport: $transport, requestBuilder: new JsonRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder());
+
+        $input = new WebhookInput(rawBody: '{"id":"WH_EVENT_1"}', provider: new PaymentProvider(value: 'paypal'), headers: [
+            'PayPal-Auth-Algo' => 'SHA256withRSA',
+            'PayPal-Cert-Url' => 'https://api.paypal.com/cert.pem',
+            'PayPal-Transmission-Id' => 'transmission-1',
+            'PayPal-Transmission-Sig' => str_repeat('s', 4096),
+            'PayPal-Transmission-Time' => '2026-08-04T10:01:00Z',
+        ]);
+
+        Assert::true($verifier->verify(input: $input));
+    }
+
+    public function networkVerifierEnforcesItsJsonNestingBoundary(): void
+    {
+        $factory = new Psr17Factory();
+        $verifier = new PayPalApiWebhookVerifier(
+            webhookId: 'WH_ID_1',
+            accessTokenProvider: new FixedTokenProvider(),
+            transport: new QueueTransport(new Response(status: 200, body: '{"verification_status":"SUCCESS"}')),
+            requestBuilder: new JsonRequestBuilder(requestFactory: $factory, streamFactory: $factory),
+            responseDecoder: new PayPalResponseDecoder(),
+        );
+
+        $headers = $this->input()->headers();
+        $nesting511 = str_repeat('{"a":', 510) . '{"id":"WH_EVENT_1"}' . str_repeat('}', 510);
+        $nesting512 = str_repeat('{"a":', 511) . '{"id":"WH_EVENT_1"}' . str_repeat('}', 511);
+
+        Assert::true($verifier->verify(input: new WebhookInput(rawBody: $nesting511, provider: new PaymentProvider(value: 'paypal'), headers: $headers)));
+        Assert::false($verifier->verify(input: new WebhookInput(rawBody: $nesting512, provider: new PaymentProvider(value: 'paypal'), headers: $headers)));
+    }
+
+    #[DataProvider('invalidWebhookIdProvider')]
+    public function rejectsInvalidWebhookIdsAtConstruction(string $webhookId): void
+    {
+        Expect::exception(\InvalidArgumentException::class)
+            ->withMessage('PayPal webhook id has invalid format');
+        new PayPalApiWebhookVerifier(
+            webhookId: $webhookId,
+            accessTokenProvider: new FixedTokenProvider(),
+            transport: new QueueTransport(),
+            requestBuilder: new JsonRequestBuilder(requestFactory: new Psr17Factory(), streamFactory: new Psr17Factory()),
+            responseDecoder: new PayPalResponseDecoder(),
+        );
+    }
+
+    public static function invalidWebhookIdProvider(): iterable
+    {
+        yield 'empty' => [''];
+        yield 'oversized' => [str_repeat('w', 256)];
+        yield 'leading newline' => ["\nWH_ID_1"];
+        yield 'invalid characters' => ['invalid id!'];
+    }
+
+    #[DataProvider('invalidEventIdProvider')]
+    public function rejectsInvalidWebhookEventIds(string $body): void
+    {
+        $validator = new PayPalWebhookValidator(verifier: new class implements PayPalWebhookVerifierInterface {
+            #[\Override] public function verify(WebhookInput $input): bool
+            {
+                return true;
+            }
+        });
+
+        Assert::instanceOf(
+            $validator->validate(input: $this->input(body: $body)),
+            InvalidWebhook::class,
+        );
+    }
+
+    public static function invalidEventIdProvider(): iterable
+    {
+        yield 'missing id' => ['{"event_type":"PAYMENT.CAPTURE.COMPLETED"}'];
+        yield 'non-string id' => ['{"id":123}'];
+        yield 'empty id' => ['{"id":""}'];
+        yield 'oversized id' => ['{"id":"' . str_repeat('a', 256) . '"}'];
+        yield 'id with invalid characters' => ['{"id":"event id!"}'];
+        yield 'id with leading newline' => ['{"id":"\nWH_EVENT_1"}'];
+    }
+
+    public function acceptsBoundaryLengthEventIds(): void
+    {
+        $validator = new PayPalWebhookValidator(verifier: new class implements PayPalWebhookVerifierInterface {
+            #[\Override] public function verify(WebhookInput $input): bool
+            {
+                return true;
+            }
+        });
+
+        $valid = $validator->validate(input: $this->input(body: '{"id":"' . str_repeat('a', 255) . '"}'));
+        Assert::instanceOf($valid, ValidWebhook::class);
+        Assert::same($valid->providerEventId, str_repeat('a', 255));
+    }
+
+    public function rejectsForeignProviderAndMalformedBodies(): void
+    {
+        $validator = new PayPalWebhookValidator(verifier: new class implements PayPalWebhookVerifierInterface {
+            #[\Override] public function verify(WebhookInput $input): bool
+            {
+                return true;
+            }
+        });
+
+        Assert::instanceOf(
+            $validator->validate(input: new WebhookInput(rawBody: '{"id":"WH_EVENT_1"}', provider: new PaymentProvider(value: 'stripe'))),
+            InvalidWebhook::class,
+        );
+        Assert::instanceOf($validator->validate(input: $this->input(body: 'not json')), InvalidWebhook::class);
+        Assert::instanceOf($validator->validate(input: $this->input(body: '[1,2]')), InvalidWebhook::class);
+
+        $valid = $validator->validate(input: $this->input(body: '{"id":"' . str_repeat('a', 255) . '"}'));
+        Assert::instanceOf($valid, ValidWebhook::class);
+    }
+
+    #[DataProvider('extractorProvider')]
+    public function extractsEventTypesStrictly(string $body, ?string $expected): void
+    {
+        Assert::same((new PayPalWebhookEventTypeExtractor())->extract(input: $this->input(body: $body)), $expected);
+    }
+
+    public static function extractorProvider(): iterable
+    {
+        yield 'valid event type' => ['{"event_type":"PAYMENT.CAPTURE.COMPLETED"}', 'PAYMENT.CAPTURE.COMPLETED'];
+        yield 'missing event type' => ['{}', null];
+        yield 'non-string event type' => ['{"event_type":123}', null];
+        yield 'empty event type' => ['{"event_type":""}', null];
+        yield 'malformed json' => ['not json', null];
+        yield 'list body' => ['[1,2]', null];
+    }
+
+    public function enforcesWebhookJsonNestingBoundaries(): void
+    {
+        $validator = new PayPalWebhookValidator(verifier: new class implements PayPalWebhookVerifierInterface {
+            #[\Override] public function verify(WebhookInput $input): bool
+            {
+                return true;
+            }
+        });
+        $extractor = new PayPalWebhookEventTypeExtractor();
+        $provider = new PaymentProvider(value: 'paypal');
+        $subtree = static fn(int $depth): string => str_repeat('{"a":', $depth) . '1' . str_repeat('}', $depth);
+        $body511 = '{"event_type":"PAYMENT.CAPTURE.COMPLETED","deep":' . $subtree(510) . '}';
+        $body512 = '{"id":"WH_EVENT_1","deep":' . $subtree(511) . '}';
+        $extractorBody512 = '{"event_type":"PAYMENT.CAPTURE.COMPLETED","deep":' . $subtree(511) . '}';
+
+        Assert::same($extractor->extract(input: new WebhookInput(rawBody: $body511, provider: $provider)), 'PAYMENT.CAPTURE.COMPLETED');
+        Assert::null($extractor->extract(input: new WebhookInput(rawBody: $extractorBody512, provider: $provider)));
+
+        $shallow = $validator->validate(input: new WebhookInput(rawBody: '{"id":"WH_EVENT_1","deep":' . $subtree(510) . '}', provider: $provider));
+        Assert::instanceOf($shallow, ValidWebhook::class);
+        Assert::same($shallow->providerEventId, 'WH_EVENT_1');
+
+        $deep = $validator->validate(input: new WebhookInput(rawBody: $body512, provider: $provider));
+        Assert::instanceOf($deep, InvalidWebhook::class);
+        Assert::same($deep->reason, 'PayPal webhook body is not a JSON object');
+    }
+
+    public function mapsDeeplyNestedButInBoundsWebhookBodies(): void
+    {
+        $mapper = new PayPalWebhookPayloadMapper();
+        $type = new ProviderEventType(provider: new PaymentProvider(value: 'paypal'), name: 'PAYMENT.CAPTURE.COMPLETED');
+        $subtree = str_repeat('{"a":', 510) . '1' . str_repeat('}', 510);
+        $body = '{"id":"WH_EVENT_1","event_type":"PAYMENT.CAPTURE.COMPLETED","create_time":"2026-08-04T10:00:00Z","resource":{"id":"CAPTURE_1","status":"COMPLETED"},"deep":' . $subtree . '}';
+
+        $event = $mapper->map(input: $this->input(body: $body), type: $type);
+
+        Assert::same($event->providerEventId, 'WH_EVENT_1');
+
+        $tooDeep = '{"id":"WH_EVENT_1","event_type":"PAYMENT.CAPTURE.COMPLETED","create_time":"2026-08-04T10:00:00Z","resource":{"id":"CAPTURE_1","status":"COMPLETED"},"deep":' . str_repeat('{"a":', 511) . '1' . str_repeat('}', 511) . '}';
+
+        Expect::exception(\Rasuvaeff\Payments\MalformedResponseException::class)
+            ->withMessage('PayPal webhook body is not valid JSON');
+        $mapper->map(input: $this->input(body: $tooDeep), type: $type);
+    }
+
+    #[DataProvider('malformedMapperIdProvider')]
+    public function rejectsMalformedMapperEventIds(string $id): void
+    {
+        $mapper = new PayPalWebhookPayloadMapper();
+        $type = new ProviderEventType(provider: new PaymentProvider(value: 'paypal'), name: 'PAYMENT.CAPTURE.COMPLETED');
+
+        Expect::exception(\Rasuvaeff\Payments\MalformedResponseException::class)
+            ->withMessage('PayPal event id has invalid format');
+        $mapper->map(input: $this->input(body: '{"id":' . $id . ',"event_type":"PAYMENT.CAPTURE.COMPLETED","create_time":"2026-08-04T10:00:00Z","resource":{"id":"CAPTURE_1","status":"COMPLETED"}}'), type: $type);
+    }
+
+    public static function malformedMapperIdProvider(): iterable
+    {
+        yield 'invalid characters' => ['"event id!"'];
+        yield 'leading newline' => ['"\nWH_EVENT_1"'];
+        yield 'oversized' => ['"' . str_repeat('a', 256) . '"'];
+    }
+
+    public function mapsBoundaryLengthEventIds(): void
+    {
+        $mapper = new PayPalWebhookPayloadMapper();
+        $type = new ProviderEventType(provider: new PaymentProvider(value: 'paypal'), name: 'PAYMENT.CAPTURE.COMPLETED');
+        $id = str_repeat('a', 255);
+
+        $event = $mapper->map(input: $this->input(body: '{"id":"' . $id . '","event_type":"PAYMENT.CAPTURE.COMPLETED","create_time":"2026-08-04T10:00:00Z","resource":{"id":"CAPTURE_1","status":"COMPLETED"}}'), type: $type);
+
+        Assert::same($event->providerEventId, $id);
     }
 
     public function invalidNetworkVerificationIsRejected(): void
@@ -73,9 +364,9 @@ final class PayPalWebhookTest
         Assert::null((new PayPalWebhookEventRecognizer())->recognize(providerEventType: 'CUSTOM.EVENT'));
     }
 
-    private function input(): WebhookInput
+    private function input(?string $body = null): WebhookInput
     {
-        return new WebhookInput(rawBody: Fixture::read(name: 'webhook-capture-completed'), provider: new PaymentProvider(value: 'paypal'), headers: [
+        return new WebhookInput(rawBody: $body ?? Fixture::read(name: 'webhook-capture-completed'), provider: new PaymentProvider(value: 'paypal'), headers: [
             'PayPal-Auth-Algo' => 'SHA256withRSA',
             'PayPal-Cert-Url' => 'https://api.paypal.com/cert.pem',
             'PayPal-Transmission-Id' => 'transmission-1',

@@ -219,7 +219,7 @@ final readonly class PayPalResponseMapper
      */
     private function failure(array $payload, string $status): ?PaymentFailure
     {
-        if (!in_array($status, ['DECLINED', 'DENIED', 'FAILED'], true)) {
+        if (!in_array($status, ['DECLINED', 'DENIED', 'FAILED'], strict: true)) {
             return null;
         }
         /** @var array<string, scalar|null> $details */

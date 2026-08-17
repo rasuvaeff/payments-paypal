@@ -25,7 +25,7 @@ final readonly class PayPalWebhookValidator implements WebhookValidatorInterface
     #[\Override]
     public function validate(WebhookInput $input): ValidWebhook|InvalidWebhook
     {
-        if ($input->provider != PayPalProvider::get()) {
+        if ($input->provider->value !== PayPalProvider::get()->value) {
             return new InvalidWebhook(reason: 'Webhook provider is not PayPal');
         }
         if (!$this->verifier->verify(input: $input)) {
@@ -33,7 +33,7 @@ final readonly class PayPalWebhookValidator implements WebhookValidatorInterface
         }
 
         try {
-            $decoded = json_decode($input->rawBody, false, 512, JSON_THROW_ON_ERROR);
+            $decoded = json_decode($input->rawBody, associative: false, depth: 512, flags: JSON_THROW_ON_ERROR);
         } catch (\JsonException) {
             return new InvalidWebhook(reason: 'PayPal webhook body is not a JSON object');
         }

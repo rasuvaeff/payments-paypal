@@ -6,6 +6,7 @@ namespace Rasuvaeff\PaymentsPayPal\Tests;
 
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7\Response;
+use Rasuvaeff\Payments\CaptureMethod;
 use Rasuvaeff\Payments\CapturePaymentRequest;
 use Rasuvaeff\Payments\CreatePaymentRequest;
 use Rasuvaeff\Payments\CreateRefundRequest;
@@ -13,10 +14,14 @@ use Rasuvaeff\Payments\JsonRequestBuilder;
 use Rasuvaeff\Payments\Money;
 use Rasuvaeff\Payments\OperationId;
 use Rasuvaeff\Payments\PaymentMethodReference;
+use Rasuvaeff\Payments\PaymentProvider;
 use Rasuvaeff\Payments\PaymentReference;
 use Rasuvaeff\Payments\PaymentState;
+use Rasuvaeff\Payments\RefundReason;
+use Rasuvaeff\Payments\RefundReference;
 use Rasuvaeff\Payments\RetrievePaymentRequest;
 use Rasuvaeff\Payments\RetrieveRefundRequest;
+use Rasuvaeff\Payments\SandboxCapability;
 use Rasuvaeff\PaymentsPayPal\PayPalGateway;
 use Rasuvaeff\PaymentsPayPal\PayPalGatewayConfig;
 use Rasuvaeff\PaymentsPayPal\PayPalResponseDecoder;
@@ -25,6 +30,7 @@ use Rasuvaeff\PaymentsTesting\PaymentGatewayAssertions;
 use Rasuvaeff\PaymentsTesting\RefundGatewayAssertions;
 use Testo\Assert;
 use Testo\Codecov\Covers;
+use Testo\Data\DataProvider;
 use Testo\Expect;
 use Testo\Test;
 
@@ -46,6 +52,241 @@ final class PayPalGatewayTest
         Assert::same($retrieved->payment->kind, $created->payment->kind);
         Assert::same($transport->requests[0]->getHeaderLine('PayPal-Request-Id'), 'create-1-key');
         Assert::string((string) $transport->requests[0]->getBody())->contains('"value":"25.99"');
+    }
+
+    public function buildsExactHttpRequestsForEveryOperation(): void
+    {
+        $transport = new QueueTransport(
+            $this->response('order-created'),
+            $this->response('order-created'),
+            $this->response('order-captured'),
+            $this->response('refund-completed'),
+            $this->response('refund-completed'),
+        );
+        $gateway = $this->gateway(transport: $transport);
+
+        $gateway->createPayment($this->createRequest());
+        $gateway->retrievePayment(new RetrievePaymentRequest(
+            operationId: new OperationId(value: 'retrieve-1'),
+            payment: new PaymentReference(provider: $gateway->provider(), id: 'ORDER_CREATED_1', kind: 'order'),
+        ));
+        $gateway->capturePayment(new CapturePaymentRequest(
+            operationId: new OperationId(value: 'capture-1'),
+            payment: new PaymentReference(provider: $gateway->provider(), id: 'ORDER_COMPLETED_1', kind: 'order'),
+            idempotencyKey: 'capture-key',
+        ));
+        $gateway->createRefund(new CreateRefundRequest(
+            operationId: new OperationId(value: 'refund-1'),
+            payment: new PaymentReference(provider: $gateway->provider(), id: 'CAPTURE_1', kind: 'capture'),
+            amount: new Money(minorUnits: 1000, currency: 'USD'),
+            reason: new RefundReason(value: 'damaged item'),
+            idempotencyKey: 'refund-key',
+        ));
+        $gateway->retrieveRefund(new RetrieveRefundRequest(
+            operationId: new OperationId(value: 'refund-get'),
+            refund: new RefundReference(provider: $gateway->provider(), id: 'REFUND_1', kind: 'refund'),
+        ));
+
+        $this->assertSentRequest($transport->requests[0], method: 'POST', uri: 'https://api-m.paypal.com/v2/checkout/orders', idempotencyKey: 'create-1-key', body: [
+            'intent' => 'CAPTURE',
+            'purchase_units' => [[
+                'amount' => ['currency_code' => 'USD', 'value' => '25.99'],
+                'custom_id' => 'create-1',
+            ]],
+        ]);
+        $this->assertSentRequest($transport->requests[1], method: 'GET', uri: 'https://api-m.paypal.com/v2/checkout/orders/ORDER_CREATED_1');
+        $this->assertSentRequest($transport->requests[2], method: 'POST', uri: 'https://api-m.paypal.com/v2/checkout/orders/ORDER_COMPLETED_1/capture', idempotencyKey: 'capture-key', body: []);
+        $this->assertSentRequest($transport->requests[3], method: 'POST', uri: 'https://api-m.paypal.com/v2/payments/captures/CAPTURE_1/refund', idempotencyKey: 'refund-key', body: [
+            'amount' => ['currency_code' => 'USD', 'value' => '10.00'],
+            'note_to_payer' => 'damaged item',
+        ]);
+        $this->assertSentRequest($transport->requests[4], method: 'GET', uri: 'https://api-m.paypal.com/v2/payments/refunds/REFUND_1');
+    }
+
+    public function omitsOptionalOrderFieldsAndRespectsCustomIdBoundary(): void
+    {
+        $transport = new QueueTransport($this->response('order-created'), $this->response('order-created'), $this->response('order-created'));
+        $gateway = $this->gateway(transport: $transport);
+
+        $gateway->createPayment(new CreatePaymentRequest(
+            operationId: new OperationId(value: str_repeat('a', 127)),
+            amount: new Money(minorUnits: 1000, currency: 'EUR'),
+            paymentMethod: new PaymentMethodReference(id: 'paypal'),
+        ));
+        $gateway->createPayment(new CreatePaymentRequest(
+            operationId: new OperationId(value: str_repeat('b', 128)),
+            amount: new Money(minorUnits: 1000, currency: 'EUR'),
+            paymentMethod: new PaymentMethodReference(id: 'paypal'),
+            description: 'Test order',
+        ));
+        $gateway->createPayment(new CreatePaymentRequest(
+            operationId: new OperationId(value: str_repeat('c', 128)),
+            amount: new Money(minorUnits: 1000, currency: 'EUR'),
+            paymentMethod: new PaymentMethodReference(id: 'paypal'),
+        ));
+
+        $first = $this->decodedBody($transport->requests[0]);
+        Assert::same($first['purchase_units'][0]['custom_id'], str_repeat('a', 127));
+        Assert::false(array_key_exists('description', $first['purchase_units'][0]));
+        $second = $this->decodedBody($transport->requests[1]);
+        Assert::same($second['purchase_units'][0]['description'], 'Test order');
+        Assert::false(array_key_exists('custom_id', $second['purchase_units'][0]));
+        Assert::false(array_key_exists('custom_id', $this->decodedBody($transport->requests[2])['purchase_units'][0]));
+    }
+
+    public function sendsFullRefundWithoutAmountAndNote(): void
+    {
+        $transport = new QueueTransport($this->response('refund-completed'));
+        $gateway = $this->gateway(transport: $transport);
+
+        $attempt = $gateway->createRefund(new CreateRefundRequest(
+            operationId: new OperationId(value: 'refund-2'),
+            payment: new PaymentReference(provider: $gateway->provider(), id: 'CAPTURE_1', kind: 'capture'),
+        ));
+
+        Assert::same($attempt->refund->id, 'REFUND_1');
+        $this->assertSentRequest($transport->requests[0], method: 'POST', uri: 'https://api-m.paypal.com/v2/payments/captures/CAPTURE_1/refund', body: []);
+    }
+
+    #[DataProvider('invalidPaymentReferenceProvider')]
+    public function rejectsInvalidPaymentReferences(string $provider, string $id, ?string $kind): void
+    {
+        $gateway = $this->gateway(transport: new QueueTransport($this->response('order-created')));
+
+        Expect::exception(\InvalidArgumentException::class)
+            ->withMessage('PayPal payment reference must use provider paypal and order kind');
+        $gateway->retrievePayment(new RetrievePaymentRequest(
+            operationId: new OperationId(value: 'retrieve-1'),
+            payment: new PaymentReference(provider: new PaymentProvider(value: $provider), id: $id, kind: $kind),
+        ));
+    }
+
+    public static function invalidPaymentReferenceProvider(): iterable
+    {
+        yield 'foreign provider' => ['stripe', 'ORDER_1', 'order'];
+        yield 'capture kind for order lookup' => ['paypal', 'ORDER_1', 'capture'];
+        yield 'id with invalid leading character' => ['paypal', '!ORDER_1', 'order'];
+        yield 'id with leading newline' => ['paypal', "\nORDER_1", 'order'];
+        yield 'id with space' => ['paypal', 'ORDER 1', 'order'];
+    }
+
+    public function acceptsOrderReferenceWithoutKind(): void
+    {
+        $transport = new QueueTransport($this->response('order-created'));
+        $gateway = $this->gateway(transport: $transport);
+
+        $attempt = $gateway->retrievePayment(new RetrievePaymentRequest(
+            operationId: new OperationId(value: 'retrieve-1'),
+            payment: new PaymentReference(provider: $gateway->provider(), id: 'ORDER_CREATED_1'),
+        ));
+
+        Assert::same($attempt->payment->id, 'ORDER_CREATED_1');
+    }
+
+    #[DataProvider('invalidRefundReferenceProvider')]
+    public function rejectsInvalidRefundReferences(string $provider, string $id, ?string $kind): void
+    {
+        $gateway = $this->gateway(transport: new QueueTransport($this->response('refund-completed')));
+
+        Expect::exception(\InvalidArgumentException::class)
+            ->withMessage('PayPal refund reference must use provider paypal and refund kind');
+        $gateway->retrieveRefund(new RetrieveRefundRequest(
+            operationId: new OperationId(value: 'refund-get'),
+            refund: new RefundReference(provider: new PaymentProvider(value: $provider), id: $id, kind: $kind),
+        ));
+    }
+
+    public static function invalidRefundReferenceProvider(): iterable
+    {
+        yield 'foreign provider' => ['stripe', 'REFUND_1', 'refund'];
+        yield 'payment kind for refund lookup' => ['paypal', 'REFUND_1', 'order'];
+        yield 'id with invalid leading character' => ['paypal', '!REFUND_1', 'refund'];
+        yield 'id with space' => ['paypal', 'REFUND 1', 'refund'];
+    }
+
+    #[DataProvider('invalidPaymentMethodProvider')]
+    public function rejectsPaymentMethodsOtherThanPayPal(string $id, ?string $kind): void
+    {
+        $gateway = $this->gateway(transport: new QueueTransport());
+
+        Expect::exception(\InvalidArgumentException::class)
+            ->withMessage('PayPal payment method must use the paypal id and kind');
+        $gateway->createPayment(new CreatePaymentRequest(
+            operationId: new OperationId(value: 'create-1'),
+            amount: new Money(minorUnits: 1000, currency: 'USD'),
+            paymentMethod: new PaymentMethodReference(id: $id, kind: $kind),
+        ));
+    }
+
+    public static function invalidPaymentMethodProvider(): iterable
+    {
+        yield 'card id' => ['card', null];
+        yield 'card kind' => ['paypal', 'card'];
+        yield 'wrong id with kind' => ['card', 'paypal'];
+    }
+
+    public function acceptsPaymentMethodWithoutKindAndRejectsManualCapture(): void
+    {
+        $transport = new QueueTransport($this->response('order-created'));
+        $gateway = $this->gateway(transport: $transport);
+
+        $attempt = $gateway->createPayment(new CreatePaymentRequest(
+            operationId: new OperationId(value: 'create-1'),
+            amount: new Money(minorUnits: 1000, currency: 'USD'),
+            paymentMethod: new PaymentMethodReference(id: 'paypal'),
+        ));
+
+        Assert::same($attempt->state, PaymentState::Pending);
+
+        Expect::exception(\InvalidArgumentException::class)
+            ->withMessage('PayPal manual authorization is not supported');
+        $gateway->createPayment(new CreatePaymentRequest(
+            operationId: new OperationId(value: 'create-2'),
+            amount: new Money(minorUnits: 1000, currency: 'USD'),
+            paymentMethod: new PaymentMethodReference(id: 'paypal'),
+            captureMethod: CaptureMethod::Manual,
+        ));
+    }
+
+    public function sandboxCapabilityFollowsConfiguration(): void
+    {
+        $sandbox = $this->gateway(
+            transport: new QueueTransport(),
+            config: new PayPalGatewayConfig(apiBaseUri: 'https://api-m.sandbox.paypal.com', sandbox: true),
+        )->capabilities();
+        $live = $this->gateway(transport: new QueueTransport())->capabilities();
+
+        Assert::true($sandbox->has(SandboxCapability::class));
+        Assert::false($live->has(SandboxCapability::class));
+
+        $webhook = $live->get(\Rasuvaeff\Payments\WebhookCapability::class);
+        Assert::true($webhook instanceof \Rasuvaeff\Payments\WebhookCapability);
+        Assert::true($webhook->signatureRequired);
+        Assert::true($live->has(\Rasuvaeff\Payments\PartialRefundCapability::class));
+    }
+
+    public function validatesReferencesBeforeCapture(): void
+    {
+        $gateway = $this->gateway(transport: new QueueTransport($this->response('order-captured')));
+
+        Expect::exception(\InvalidArgumentException::class)
+            ->withMessage('PayPal payment reference must use provider paypal and order kind');
+        $gateway->capturePayment(new CapturePaymentRequest(
+            operationId: new OperationId(value: 'capture-1'),
+            payment: new PaymentReference(provider: $gateway->provider(), id: 'CAPTURE_1', kind: 'capture'),
+        ));
+    }
+
+    public function validatesReferencesBeforeRefund(): void
+    {
+        $gateway = $this->gateway(transport: new QueueTransport($this->response('refund-completed')));
+
+        Expect::exception(\InvalidArgumentException::class)
+            ->withMessage('PayPal payment reference must use provider paypal and capture kind');
+        $gateway->createRefund(new CreateRefundRequest(
+            operationId: new OperationId(value: 'refund-1'),
+            payment: new PaymentReference(provider: $gateway->provider(), id: 'ORDER_1', kind: 'order'),
+        ));
     }
 
     public function capturesAnOrderAndRefundsItsCapture(): void
@@ -71,7 +312,7 @@ final class PayPalGatewayTest
         Assert::true($gateway->capabilities()->all() !== []);
 
         Expect::exception(\InvalidArgumentException::class);
-        $gateway->retrievePayment(new RetrievePaymentRequest(operationId: new OperationId(value: 'x'), payment: new PaymentReference(provider: new \Rasuvaeff\Payments\PaymentProvider(value: 'stripe'), id: 'ORDER_1', kind: 'order')));
+        $gateway->retrievePayment(new RetrievePaymentRequest(operationId: new OperationId(value: 'x'), payment: new PaymentReference(provider: new PaymentProvider(value: 'stripe'), id: 'ORDER_1', kind: 'order')));
     }
 
     private function gateway(QueueTransport $transport, ?PayPalGatewayConfig $config = null): PayPalGateway
@@ -89,5 +330,31 @@ final class PayPalGatewayTest
     private function createRequest(): CreatePaymentRequest
     {
         return new CreatePaymentRequest(operationId: new OperationId(value: 'create-1'), amount: new Money(minorUnits: 2599, currency: 'USD'), paymentMethod: new PaymentMethodReference(id: 'paypal', kind: 'paypal'), idempotencyKey: 'create-1-key');
+    }
+
+    /** @return array<string, mixed> */
+    private function decodedBody(\Psr\Http\Message\RequestInterface $request): array
+    {
+        /** @var array<string, mixed> $decoded */
+        $decoded = json_decode((string) $request->getBody(), associative: true);
+
+        return $decoded;
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     */
+    private function assertSentRequest(\Psr\Http\Message\RequestInterface $request, string $method, string $uri, ?string $idempotencyKey = null, array $body = []): void
+    {
+        Assert::same($request->getMethod(), $method);
+        Assert::same((string) $request->getUri(), $uri);
+        Assert::same($request->getHeaderLine('Authorization'), 'Bearer test-access-token');
+        Assert::same($request->getHeaderLine('PayPal-Request-Id'), $idempotencyKey ?? '');
+
+        if ($body === []) {
+            Assert::same($this->decodedBody($request), []);
+        } else {
+            Assert::same($this->decodedBody($request), $body);
+        }
     }
 }

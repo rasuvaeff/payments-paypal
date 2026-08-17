@@ -44,7 +44,7 @@ final readonly class PayPalResponseDecoder implements ResponseDecoderInterface
     private function payload(ResponseInterface $response): array
     {
         try {
-            $decoded = json_decode($response->getBody()->getContents(), false, 512, JSON_THROW_ON_ERROR);
+            $decoded = json_decode($response->getBody()->getContents(), associative: false, depth: 512, flags: JSON_THROW_ON_ERROR);
         } catch (\JsonException $exception) {
             throw new MalformedResponseException('PayPal response is not valid JSON', previous: $exception);
         }
@@ -89,7 +89,7 @@ final readonly class PayPalResponseDecoder implements ResponseDecoderInterface
             $status === 404 => NotFoundException::class,
             $status === 429 => RateLimitedException::class,
             $status >= 500 => ServerException::class,
-            $issue !== null && in_array($issue, ['INSTRUMENT_DECLINED', 'PAYER_CANNOT_PAY', 'PAYMENT_DENIED', 'TRANSACTION_REFUSED'], true) => ProviderDeclinedException::class,
+            $issue !== null && in_array($issue, ['INSTRUMENT_DECLINED', 'PAYER_CANNOT_PAY', 'PAYMENT_DENIED', 'TRANSACTION_REFUSED'], strict: true) => ProviderDeclinedException::class,
             $code !== null && str_contains($code, 'REFUND') => RefundFailedException::class,
             default => PaymentException::class,
         };

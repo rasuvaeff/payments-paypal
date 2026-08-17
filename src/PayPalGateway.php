@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace Rasuvaeff\PaymentsPayPal;
 
 use Psr\Clock\ClockInterface;
+use Rasuvaeff\Payments\AuthContext;
 use Rasuvaeff\Payments\CapabilitySet;
 use Rasuvaeff\Payments\CaptureGatewayInterface;
 use Rasuvaeff\Payments\CaptureMethod;
 use Rasuvaeff\Payments\CapturePaymentRequest;
 use Rasuvaeff\Payments\CreatePaymentRequest;
 use Rasuvaeff\Payments\CreateRefundRequest;
+use Rasuvaeff\Payments\Money;
 use Rasuvaeff\Payments\PartialRefundCapability;
 use Rasuvaeff\Payments\PaymentAttempt;
 use Rasuvaeff\Payments\PaymentGatewayInterface;
@@ -19,6 +21,7 @@ use Rasuvaeff\Payments\PaymentReference;
 use Rasuvaeff\Payments\ProviderRequestInfo;
 use Rasuvaeff\Payments\RefundAttempt;
 use Rasuvaeff\Payments\RefundGatewayInterface;
+use Rasuvaeff\Payments\RefundReason;
 use Rasuvaeff\Payments\RefundReference;
 use Rasuvaeff\Payments\RequestBuilderInterface;
 use Rasuvaeff\Payments\ResponseDecoderInterface;
@@ -115,7 +118,7 @@ final readonly class PayPalGateway implements PaymentGatewayInterface, CaptureGa
     public function capturePayment(CapturePaymentRequest $request): PaymentAttempt
     {
         $this->assertPayment(reference: $request->payment, kind: 'order');
-        if ($request->amount !== null) {
+        if ($request->amount instanceof Money) {
             throw new \InvalidArgumentException("PayPal order capture does not support a partial amount");
         }
         [$payload, $info] = $this->send(method: 'POST', path: '/v2/checkout/orders/' . $request->payment->id . '/capture', idempotencyKey: $request->idempotencyKey);
@@ -128,10 +131,10 @@ final readonly class PayPalGateway implements PaymentGatewayInterface, CaptureGa
     {
         $this->assertPayment(reference: $request->payment, kind: 'capture');
         $data = [];
-        if ($request->amount !== null) {
+        if ($request->amount instanceof Money) {
             $data['amount'] = ['currency_code' => $request->amount->currency, 'value' => PayPalMoney::encode(money: $request->amount)];
         }
-        if ($request->reason !== null) {
+        if ($request->reason instanceof RefundReason) {
             $data['note_to_payer'] = $request->reason->value;
         }
         [$payload, $info] = $this->send(method: 'POST', path: '/v2/payments/captures/' . $request->payment->id . '/refund', data: $data, idempotencyKey: $request->idempotencyKey);
@@ -156,7 +159,7 @@ final readonly class PayPalGateway implements PaymentGatewayInterface, CaptureGa
     {
         $auth = $this->accessTokenProvider->authentication();
         if ($idempotencyKey !== null) {
-            $auth = \Rasuvaeff\Payments\AuthContext::fromHeaders(headers: $auth->headers() + ['PayPal-Request-Id' => $idempotencyKey]);
+            $auth = AuthContext::fromHeaders(headers: $auth->headers() + ['PayPal-Request-Id' => $idempotencyKey]);
         }
         $request = $this->requestBuilder->build(method: $method, uri: $this->config->apiBaseUri . $path, data: $data, auth: $auth);
         $response = $this->transport->send(request: $request);
@@ -167,14 +170,14 @@ final readonly class PayPalGateway implements PaymentGatewayInterface, CaptureGa
 
     private function assertPayment(PaymentReference $reference, string $kind): void
     {
-        if ($reference->provider != PayPalProvider::get() || ($reference->kind !== null && $reference->kind !== $kind) || preg_match('/^[A-Za-z0-9_-]+\z/', $reference->id) !== 1) {
+        if ($reference->provider->value !== PayPalProvider::get()->value || ($reference->kind !== null && $reference->kind !== $kind) || preg_match('/^[A-Za-z0-9_-]+\z/', $reference->id) !== 1) {
             throw new \InvalidArgumentException('PayPal payment reference must use provider paypal and ' . $kind . ' kind');
         }
     }
 
     private function assertRefund(RefundReference $reference): void
     {
-        if ($reference->provider != PayPalProvider::get() || ($reference->kind !== null && $reference->kind !== 'refund') || preg_match('/^[A-Za-z0-9_-]+\z/', $reference->id) !== 1) {
+        if ($reference->provider->value !== PayPalProvider::get()->value || ($reference->kind !== null && $reference->kind !== 'refund') || preg_match('/^[A-Za-z0-9_-]+\z/', $reference->id) !== 1) {
             throw new \InvalidArgumentException('PayPal refund reference must use provider paypal and refund kind');
         }
     }
