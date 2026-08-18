@@ -22,6 +22,25 @@ No PHP/Composer on the host. Use `make build`, `make test`, `make mutation`,
 ## Invariants & gotchas
 
 - Order references use kind `order`; successful capture operations return kind `capture`; refunds require capture references.
+- **Verification sends the received bytes verbatim.** `PayPalApiWebhookVerifier`
+  splices `$input->rawBody` into the verify request through
+  `RawJsonRequestBuilderInterface::buildRawJson()`. Never rebuild that field
+  from a decoded array: PHP escapes non-ASCII, renders `{}` as `[]` and drops a
+  trailing zero, so the attested document stops being the received one — and
+  the validator and mapper decode `rawBody` separately, so the attested and the
+  acted-upon documents would diverge.
+- **One purchase unit, one capture.** More than one throws
+  `MalformedResponseException`. A unit's amount becomes `PaymentAttempt::$amount`
+  — the figure reconciliation compares against the order — so silently reading
+  the first of several under-reports the payment. Never restore a `[0]` fallback.
+- **Secret carriers redact dumps.** `PayPalCredentials` and `PayPalAccessToken`
+  define `__debugInfo()` and refuse `__serialize()`; the token is private,
+  reachable via `authentication()` or `token()`. Keep it that way — a public
+  property lands in `json_encode()` of the containing object.
+- **`PayPalCachedTokenProvider` is in-process.** Under php-fpm it caches within
+  one request only; `PayPalPsr16TokenProvider` is the cross-process variant.
+  Do not describe either as saving the OAuth round trip per token lifetime
+  without naming the runtime that makes it true.
 - Amount conversion uses ISO currency exponents and integer minor units only.
 - OAuth credentials and access tokens stay in authentication headers.
 - `fixtures/v1/` is redacted, deterministic compatibility surface.

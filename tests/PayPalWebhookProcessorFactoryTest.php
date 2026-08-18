@@ -105,6 +105,12 @@ final class InMemoryEventStore implements WebhookEventStoreInterface
     }
 
     #[\Override]
+    public function complete(PaymentProvider $provider, string $providerEventId): void
+    {
+        $this->claims[$provider->value . ':' . $providerEventId] = true;
+    }
+
+    #[\Override]
     public function release(PaymentProvider $provider, string $providerEventId): void
     {
         unset($this->claims[$provider->value . ':' . $providerEventId]);

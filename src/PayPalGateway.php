@@ -74,7 +74,15 @@ final readonly class PayPalGateway implements PaymentGatewayInterface, CaptureGa
     #[\Override]
     public function createPayment(CreatePaymentRequest $request): PaymentAttempt
     {
-        if (($request->paymentMethod->kind !== null && $request->paymentMethod->kind !== 'paypal') || $request->paymentMethod->id !== 'paypal') {
+        $paymentMethod = $request->paymentMethod;
+
+        // Omitting the payment method is the normal PayPal flow: the buyer picks
+        // how to fund the order on PayPal's approval page. Naming one is only
+        // meaningful as an explicit "the PayPal wallet".
+        if (
+            $paymentMethod !== null
+            && (($paymentMethod->kind !== null && $paymentMethod->kind !== 'paypal') || $paymentMethod->id !== 'paypal')
+        ) {
             throw new \InvalidArgumentException('PayPal payment method must use the paypal id and kind');
         }
         if ($request->captureMethod === CaptureMethod::Manual) {

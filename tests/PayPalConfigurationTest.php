@@ -36,7 +36,7 @@ final class PayPalConfigurationTest
 
         $token = $provider->accessToken();
 
-        Assert::same($token->token, 'oauth-token');
+        Assert::same($token->token(), 'oauth-token');
         Assert::same($token->expiresAt->getTimestamp(), FixedClock::NOW + 3600);
         Assert::same($provider->authentication()->headers(), ['Authorization' => 'Bearer oauth-token']);
         Assert::same(count($transport->requests), 2);
@@ -92,7 +92,7 @@ final class PayPalConfigurationTest
 
         $token = $provider->accessToken();
 
-        Assert::same($token->token, $boundary);
+        Assert::same($token->token(), $boundary);
         Assert::same($token->expiresAt->getTimestamp(), FixedClock::NOW);
     }
 
@@ -113,7 +113,7 @@ final class PayPalConfigurationTest
     {
         $token = new PayPalAccessToken(token: str_repeat('a', 4096), expiresAt: new \DateTimeImmutable('@0'));
 
-        Assert::same($token->token, str_repeat('a', 4096));
+        Assert::same($token->token(), str_repeat('a', 4096));
     }
 
     public function acceptsBoundaryLengthCredentials(): void
@@ -165,4 +165,63 @@ final class PayPalConfigurationTest
         Assert::same((new PayPalGatewayConfig(apiBaseUri: 'https://api-m.paypal.com/payments'))->apiBaseUri, 'https://api-m.paypal.com/payments');
         Assert::same((new PayPalGatewayConfig())->apiBaseUri, 'https://api-m.paypal.com');
     }
+
+    /**
+     * `#[\SensitiveParameter]` only redacts stack traces. A dump of the object
+     * itself — `var_dump()`, an error-page dumper, a container dump — is how a
+     * credential most often reaches a log, so the value is hidden there too,
+     * and serializing it is refused outright rather than writing it to a cache
+     * or a session.
+     */
+    public function keepsCredentialsOutOfDumpsAndSerialization(): void
+    {
+        $credentials = new PayPalCredentials(clientId: 'client-id', clientSecret: 'client-secret');
+
+        Assert::same($credentials->__debugInfo(), [
+            'clientId' => '[REDACTED]',
+            'clientSecret' => '[REDACTED]',
+        ]);
+
+        Expect::exception(\LogicException::class);
+        serialize($credentials);
+    }
+
+    public function keepsTheAccessTokenOutOfDumps(): void
+    {
+        $token = new PayPalAccessToken(
+            token: 'oauth-token',
+            expiresAt: new \DateTimeImmutable('@1785686400'),
+        );
+
+        Assert::same($token->__debugInfo(), [
+            'token' => '[REDACTED]',
+            'expiresAt' => '2026-08-02T16:00:00+00:00',
+        ]);
+        Assert::same($token->token(), 'oauth-token');
+    }
+
+    public function refusesToSerializeAnAccessToken(): void
+    {
+        $token = new PayPalAccessToken(token: 'oauth-token', expiresAt: new \DateTimeImmutable('@1785686400'));
+
+        Expect::exception(\LogicException::class);
+        serialize($token);
+    }
+
+    public function refusesToRestoreCredentialsFromSerializedState(): void
+    {
+        $credentials = new PayPalCredentials(clientId: 'client-id', clientSecret: 'client-secret');
+
+        Expect::exception(\LogicException::class);
+        $credentials->__unserialize(['smuggled' => 'value']);
+    }
+
+    public function refusesToRestoreAnAccessTokenFromSerializedState(): void
+    {
+        $token = new PayPalAccessToken(token: 'oauth-token', expiresAt: new \DateTimeImmutable('@1785686400'));
+
+        Expect::exception(\LogicException::class);
+        $token->__unserialize(['smuggled' => 'value']);
+    }
+
 }

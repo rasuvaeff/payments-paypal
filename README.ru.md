@@ -56,7 +56,7 @@ use Rasuvaeff\PaymentsPayPal\PayPalCachedTokenProvider;
 use Rasuvaeff\PaymentsPayPal\PayPalOAuthTokenProvider;
 
 $provider = new PayPalOAuthTokenProvider(...);          // реализует PayPalExpiringAccessTokenProviderInterface
-$token = $provider->accessToken();                      // PayPalAccessToken: ->token, ->expiresAt
+$token = $provider->accessToken();                      // PayPalAccessToken: ->token(), ->expiresAt
 
 $cache = new PayPalCachedTokenProvider(
     provider: $provider,
@@ -64,6 +64,37 @@ $cache = new PayPalCachedTokenProvider(
     safetyMarginSeconds: 60,                            // обновлять за 60с; 0 отключает
 );
 ```
+
+**Под php-fpm этот кэш живёт один запрос.** Он экономит второй и третий вызов
+внутри запроса — верификацию вебхука плюс вызов шлюза, — но контейнер умирает
+вместе с запросом, и следующий обменяет свежий токен. Чтобы платить OAuth
+round trip раз за *время жизни токена*, кэш должен пережить запрос: либо
+долгоживущий воркер (RoadRunner, Swoole), либо общий токен через PSR-16:
+
+```php
+use Rasuvaeff\PaymentsPayPal\PayPalPsr16TokenProvider;
+
+$shared = new PayPalPsr16TokenProvider(
+    provider: $provider,
+    cache: $psr16Cache,                                 // бэкенд, которому вы доверяете креденшалы
+    clock: $clock,
+    safetyMarginSeconds: 60,
+);
+
+// или весь стек одним вызовом:
+$gateway = PayPalGatewayFactory::withSharedCachedOAuth(
+    credentials: $credentials,
+    cache: $psr16Cache,
+    client: $psr18Client,
+    requestFactory: $psr17Factory,
+    clock: $clock,
+);
+```
+
+Сохранённый TTL уже вычитает safety margin, поэтому попадание в кэш — это
+токен, который PayPal ещё примет, даже если часы разошлись на этот margin.
+Одновременные промахи могут обменять несколько токенов; каждый вызывающий всё
+равно получит валидный.
 
 Для своей композиции у `PayPalGatewayFactory::create()` есть параметр под любой
 `PayPalAccessTokenProviderInterface`; ручная сборка `new PayPalGateway(...)`
@@ -92,13 +123,34 @@ $processor = PayPalWebhookProcessorFactory::create(
 );
 ```
 
+### Одна purchase unit, один capture
+
+Адаптер поддерживает одну purchase unit на заказ и один capture на заказ.
+Заказ, несущий больше, отвергается с `MalformedResponseException`, а не
+рапортуется по первому элементу: сумма unit становится
+`PaymentAttempt::$amount` — той самой величиной, которую reconciliation сверяет
+с суммой заказа, — и тихо взять первую из нескольких значит занизить платёж.
+Заказы, которые создаёт этот пакет, всегда несут ровно одну unit, так что отказ
+проявится только на заказах, собранных где-то ещё, или захваченных по частям.
+
 ## Безопасность
 
-Credentials и OAuth-токены остаются в заголовках. Webhook принимается только
-после ответа `SUCCESS` от verification endpoint PayPal. В durable event попадают
+Credentials и OAuth-токены остаются в заголовках. В durable event попадают
 только allow-listed scalar-наблюдения без raw body, подписей и credentials.
-Access-токены живут только в памяти — `PayPalAccessToken` помечен
-`#[\SensitiveParameter]`, поэтому PHP маскирует его в stack trace.
+
+Webhook принимается только после ответа `SUCCESS` от verification endpoint
+PayPal, и на верификацию уходит ровно то тело, которое пришло, — байт в байт.
+Это важно: декодирование и повторное кодирование JSON в PHP не round-trip —
+не-ASCII экранируется, пустой объект превращается в пустой массив, хвостовой
+ноль исчезает, — так что пересериализованный документ не тот, который подписал
+PayPal, и не тот, с которым потом работает маппер.
+
+Access-токены живут только в памяти. `PayPalAccessToken` и `PayPalCredentials`
+помечают входы `#[\SensitiveParameter]`, что маскирует stack trace, и вдобавок
+скрывают значение из `__debugInfo()` и запрещают `__serialize()` — именно дамп
+или запись в кэш обычно и выпускают креденшал наружу, а атрибут там не работает.
+Токен — приватное свойство; доступ через `authentication()` или `token()`, когда
+его нужно отдать кэшу.
 
 ## Примеры
 

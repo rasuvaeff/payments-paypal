@@ -56,7 +56,7 @@ use Rasuvaeff\PaymentsPayPal\PayPalCachedTokenProvider;
 use Rasuvaeff\PaymentsPayPal\PayPalOAuthTokenProvider;
 
 $provider = new PayPalOAuthTokenProvider(...);          // implements PayPalExpiringAccessTokenProviderInterface
-$token = $provider->accessToken();                      // PayPalAccessToken: ->token, ->expiresAt
+$token = $provider->accessToken();                      // PayPalAccessToken: ->token(), ->expiresAt
 
 $cache = new PayPalCachedTokenProvider(
     provider: $provider,
@@ -64,6 +64,38 @@ $cache = new PayPalCachedTokenProvider(
     safetyMarginSeconds: 60,                            // refresh 60s early; 0 disables
 );
 ```
+
+**Under php-fpm that cache lasts one request.** It saves the second and third
+call within a request — a webhook verification plus a gateway call — but the
+container dies with the request, so the next one exchanges a fresh token. To
+pay the OAuth round trip once per *token lifetime* the cache has to outlive the
+request: either run on a long-lived worker (RoadRunner, Swoole), or share one
+token through a PSR-16 cache:
+
+```php
+use Rasuvaeff\PaymentsPayPal\PayPalPsr16TokenProvider;
+
+$shared = new PayPalPsr16TokenProvider(
+    provider: $provider,
+    cache: $psr16Cache,                                 // a backend you trust with credentials
+    clock: $clock,
+    safetyMarginSeconds: 60,
+);
+
+// or the whole stack in one call:
+$gateway = PayPalGatewayFactory::withSharedCachedOAuth(
+    credentials: $credentials,
+    cache: $psr16Cache,
+    client: $psr18Client,
+    requestFactory: $psr17Factory,
+    clock: $clock,
+);
+```
+
+The stored TTL already subtracts the safety margin, so a cache hit is a token
+PayPal still accepts even if the two clocks disagree by up to that margin.
+Concurrent misses may exchange more than one token; every caller still gets a
+valid one.
 
 For a custom composition, `PayPalGatewayFactory::create()` accepts any
 `PayPalAccessTokenProviderInterface`; manual construction with
@@ -92,13 +124,34 @@ $processor = PayPalWebhookProcessorFactory::create(
 );
 ```
 
+### Single purchase unit, single capture
+
+The adapter supports one purchase unit per order and one capture per order. An
+order carrying more is refused with `MalformedResponseException` instead of
+being reported from its first element: a unit's amount becomes
+`PaymentAttempt::$amount`, the figure reconciliation compares against the order
+total, and quietly reporting the first of several would under-report the
+payment. Orders this package creates always carry exactly one unit, so the
+refusal only surfaces for orders built elsewhere or captured in parts.
+
 ## Security
 
-Credentials and OAuth tokens remain in headers. Webhooks are accepted only after
-PayPal's verification endpoint returns `SUCCESS`. Durable events retain only
+Credentials and OAuth tokens remain in headers. Durable events retain only
 allow-listed scalar observations, never raw bodies, signatures or credentials.
-Access tokens live in memory only — `PayPalAccessToken` is marked
-`#[\SensitiveParameter]`, so PHP redacts it from stack traces.
+
+Webhooks are accepted only after PayPal's verification endpoint returns
+`SUCCESS`, and the body sent for verification is the body that was received,
+byte for byte. That matters: decoding and re-encoding the JSON does not round
+trip in PHP — non-ASCII gets escaped, an empty object becomes an empty array, a
+trailing zero disappears — so a re-encoded document is neither the one PayPal
+signed nor the one the mapper later acts on.
+
+Access tokens live in memory only. `PayPalAccessToken` and `PayPalCredentials`
+mark their inputs `#[\SensitiveParameter]`, which redacts stack traces, and
+additionally hide the value from `__debugInfo()` and refuse `__serialize()` —
+a dump or a cache write is how a credential usually escapes, and the attribute
+does nothing there. The token is a private property; reach it through
+`authentication()`, or `token()` when handing it to a cache.
 
 ## Examples
 

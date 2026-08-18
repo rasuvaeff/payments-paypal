@@ -11,6 +11,7 @@ use Rasuvaeff\Payments\CapturePaymentRequest;
 use Rasuvaeff\Payments\CreatePaymentRequest;
 use Rasuvaeff\Payments\CreateRefundRequest;
 use Rasuvaeff\Payments\JsonRequestBuilder;
+use Rasuvaeff\Payments\MalformedResponseException;
 use Rasuvaeff\Payments\Money;
 use Rasuvaeff\Payments\OperationId;
 use Rasuvaeff\Payments\PaymentMethodReference;
@@ -299,7 +300,11 @@ final class PayPalGatewayTest
         $retrieved = RefundGatewayAssertions::assertRetrieveRefund(gateway: $gateway, request: new RetrieveRefundRequest(operationId: new OperationId(value: 'refund-get'), refund: $refund->refund));
 
         Assert::same($capture->payment->kind, 'capture');
-        Assert::same($refund->payment, $capture->payment);
+        // The refund's payment reference is rebuilt from the response's `up`
+        // link rather than echoed from the request, so compare by value.
+        Assert::same($refund->payment->id, $capture->payment->id);
+        Assert::same($refund->payment->kind, $capture->payment->kind);
+        Assert::same($refund->payment->provider->value, $capture->payment->provider->value);
         Assert::same($retrieved->refund->id, 'REFUND_1');
         Assert::same($retrieved->refund->kind, 'refund');
         Assert::string((string) $transport->requests[1]->getBody())->contains('"value":"10.00"');
@@ -357,4 +362,82 @@ final class PayPalGatewayTest
             Assert::same($this->decodedBody($request), $body);
         }
     }
+
+    /**
+     * A unit's amount becomes the authoritative figure reconciliation compares
+     * against the order total. Reading the first of several would under-report
+     * the payment silently, so an order the package cannot represent is
+     * refused instead. Orders it creates always carry exactly one unit.
+     */
+    public function refusesOrdersItCannotRepresentInsteadOfUnderReporting(): void
+    {
+        /** @var array<string, mixed> $order */
+        $order = json_decode(Fixture::read(name: 'order-created'), associative: true, flags: JSON_THROW_ON_ERROR);
+        $order['purchase_units'][] = $order['purchase_units'][0];
+        $gateway = $this->gateway(transport: new QueueTransport(
+            new Response(status: 200, body: json_encode($order, JSON_THROW_ON_ERROR)),
+        ));
+
+        Expect::exception(MalformedResponseException::class)
+            ->withMessage('PayPal order carries 2 purchase units; only a single purchase unit is supported');
+        $gateway->retrievePayment(new RetrievePaymentRequest(
+            operationId: new OperationId(value: 'retrieve-1'),
+            payment: new PaymentReference(provider: new PaymentProvider(value: 'paypal'), id: 'ORDER_1', kind: 'order'),
+        ));
+    }
+
+    public function refusesOrdersWithoutAPurchaseUnit(): void
+    {
+        /** @var array<string, mixed> $order */
+        $order = json_decode(Fixture::read(name: 'order-created'), associative: true, flags: JSON_THROW_ON_ERROR);
+        $order['purchase_units'] = [];
+        $gateway = $this->gateway(transport: new QueueTransport(
+            new Response(status: 200, body: json_encode($order, JSON_THROW_ON_ERROR)),
+        ));
+
+        Expect::exception(MalformedResponseException::class)->withMessage('PayPal order requires a purchase unit');
+        $gateway->retrievePayment(new RetrievePaymentRequest(
+            operationId: new OperationId(value: 'retrieve-1'),
+            payment: new PaymentReference(provider: new PaymentProvider(value: 'paypal'), id: 'ORDER_1', kind: 'order'),
+        ));
+    }
+
+    public function refusesMultipleCapturesInsteadOfReportingTheFirst(): void
+    {
+        /** @var array<string, mixed> $captured */
+        $captured = json_decode(Fixture::read(name: 'order-captured'), associative: true, flags: JSON_THROW_ON_ERROR);
+        $captures = &$captured['purchase_units'][0]['payments']['captures'];
+        $captures[] = $captures[0];
+        unset($captures);
+        $gateway = $this->gateway(transport: new QueueTransport(
+            new Response(status: 200, body: json_encode($captured, JSON_THROW_ON_ERROR)),
+        ));
+
+        Expect::exception(MalformedResponseException::class)
+            ->withMessage('PayPal captured order carries 2 captures; only a single capture per order is supported');
+        $gateway->capturePayment(new CapturePaymentRequest(
+            operationId: new OperationId(value: 'capture-1'),
+            payment: new PaymentReference(provider: new PaymentProvider(value: 'paypal'), id: 'ORDER_1', kind: 'order'),
+            idempotencyKey: 'capture-key',
+        ));
+    }
+
+    public function refusesACapturedOrderWithoutACapture(): void
+    {
+        /** @var array<string, mixed> $captured */
+        $captured = json_decode(Fixture::read(name: 'order-captured'), associative: true, flags: JSON_THROW_ON_ERROR);
+        $captured['purchase_units'][0]['payments']['captures'] = [];
+        $gateway = $this->gateway(transport: new QueueTransport(
+            new Response(status: 200, body: json_encode($captured, JSON_THROW_ON_ERROR)),
+        ));
+
+        Expect::exception(MalformedResponseException::class)
+            ->withMessage('PayPal captured order requires a capture');
+        $gateway->capturePayment(new CapturePaymentRequest(
+            operationId: new OperationId(value: 'capture-1'),
+            payment: new PaymentReference(provider: new PaymentProvider(value: 'paypal'), id: 'ORDER_1', kind: 'order'),
+            idempotencyKey: 'capture-key',
+        ));
+    }
+
 }

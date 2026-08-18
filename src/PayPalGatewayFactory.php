@@ -8,6 +8,7 @@ use Psr\Clock\ClockInterface;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestFactoryInterface;
 use Psr\Http\Message\StreamFactoryInterface;
+use Psr\SimpleCache\CacheInterface;
 use Rasuvaeff\Payments\FormRequestBuilder;
 use Rasuvaeff\Payments\JsonRequestBuilder;
 use Rasuvaeff\Payments\Psr18Transport;
@@ -57,6 +58,10 @@ final readonly class PayPalGatewayFactory
     /**
      * The full production stack in one call: OAuth exchange behind a token
      * cache, sharing the transport with the gateway.
+     *
+     * The cache is in-process. Under php-fpm that means one request — see
+     * {@see PayPalCachedTokenProvider}. Pass a PSR-16 cache to
+     * {@see self::withSharedCachedOAuth()} to reuse a token across requests.
      */
     public static function withCachedOAuth(
         PayPalCredentials $credentials,
@@ -81,6 +86,49 @@ final readonly class PayPalGatewayFactory
                     config: $config,
                 ),
                 clock: $clock,
+                safetyMarginSeconds: $safetyMarginSeconds,
+            ),
+            transport: $transport,
+            requestBuilder: new JsonRequestBuilder(requestFactory: $requestFactory, streamFactory: $requestFactory),
+            responseDecoder: $decoder,
+            clock: $clock,
+            config: $config,
+        );
+    }
+
+    /**
+     * The same stack with the access token held in a PSR-16 cache, so one
+     * token serves every process until it expires.
+     *
+     * This is the variant to use under php-fpm.
+     */
+    public static function withSharedCachedOAuth(
+        PayPalCredentials $credentials,
+        CacheInterface $cache,
+        ClientInterface $client,
+        RequestFactoryInterface&StreamFactoryInterface $requestFactory,
+        ClockInterface $clock,
+        string $cacheKey = PayPalPsr16TokenProvider::DEFAULT_CACHE_KEY,
+        int $safetyMarginSeconds = 60,
+        ?PayPalGatewayConfig $config = null,
+    ): PayPalGateway {
+        $config ??= new PayPalGatewayConfig();
+        $transport = new Psr18Transport(client: $client);
+        $decoder = new PayPalResponseDecoder();
+
+        return new PayPalGateway(
+            accessTokenProvider: new PayPalPsr16TokenProvider(
+                provider: new PayPalOAuthTokenProvider(
+                    credentials: $credentials,
+                    transport: $transport,
+                    formRequestBuilder: new FormRequestBuilder(requestFactory: $requestFactory, streamFactory: $requestFactory),
+                    responseDecoder: $decoder,
+                    clock: $clock,
+                    config: $config,
+                ),
+                cache: $cache,
+                clock: $clock,
+                cacheKey: $cacheKey,
                 safetyMarginSeconds: $safetyMarginSeconds,
             ),
             transport: $transport,

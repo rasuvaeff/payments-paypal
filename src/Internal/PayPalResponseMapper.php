@@ -22,15 +22,44 @@ use Rasuvaeff\Payments\RefundState;
 final readonly class PayPalResponseMapper
 {
     /**
+     * Returns the order's only purchase unit.
+     *
+     * A unit's amount becomes `PaymentAttempt::$amount` — the authoritative
+     * figure reconciliation compares against the order total. Silently reading
+     * the first of several would under-report the payment, so a multi-unit
+     * order is refused instead: a loud failure beats a quietly wrong amount.
+     * Orders this package creates always carry exactly one unit; more than one
+     * means the order was built elsewhere.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    private static function singlePurchaseUnit(array $payload): array
+    {
+        $units = PayPalPayload::objectList(payload: $payload, key: 'purchase_units');
+
+        if ($units === []) {
+            throw new MalformedResponseException('PayPal order requires a purchase unit');
+        }
+
+        if (count($units) > 1) {
+            throw new MalformedResponseException(
+                'PayPal order carries ' . count($units) . ' purchase units; only a single purchase unit is supported',
+            );
+        }
+
+        return $units[0];
+    }
+
+    /**
      * @param array<string, mixed> $payload
      */
     public function orderAttempt(array $payload, OperationId $operationId, ProviderRequestInfo $requestInfo): PaymentAttempt
     {
         $id = $this->id(value: PayPalPayload::string(payload: $payload, key: 'id'), name: 'PayPal order id');
         $status = PayPalPayload::string(payload: $payload, key: 'status');
-        $units = PayPalPayload::objectList(payload: $payload, key: 'purchase_units');
-        $first = $units[0] ?? throw new MalformedResponseException('PayPal order requires a purchase unit');
-        $amount = PayPalMoney::decode(payload: PayPalPayload::object(payload: $first, key: 'amount'));
+        $unit = self::singlePurchaseUnit(payload: $payload);
+        $amount = PayPalMoney::decode(payload: PayPalPayload::object(payload: $unit, key: 'amount'));
         [$createdAt, $updatedAt] = $this->times(payload: $payload, receivedAt: $requestInfo->receivedAt);
 
         return new PaymentAttempt(
@@ -53,13 +82,21 @@ final readonly class PayPalResponseMapper
      */
     public function capturedOrderAttempt(array $payload, OperationId $operationId, ProviderRequestInfo $requestInfo): PaymentAttempt
     {
-        $units = PayPalPayload::objectList(payload: $payload, key: 'purchase_units');
-        $first = $units[0] ?? throw new MalformedResponseException('PayPal captured order requires a purchase unit');
-        $payments = PayPalPayload::object(payload: $first, key: 'payments');
+        $unit = self::singlePurchaseUnit(payload: $payload);
+        $payments = PayPalPayload::object(payload: $unit, key: 'payments');
         $captures = PayPalPayload::objectList(payload: $payments, key: 'captures');
-        $capture = $captures[0] ?? throw new MalformedResponseException('PayPal captured order requires a capture');
 
-        return $this->captureAttempt(payload: $capture, operationId: $operationId, requestInfo: $requestInfo);
+        if ($captures === []) {
+            throw new MalformedResponseException('PayPal captured order requires a capture');
+        }
+
+        if (count($captures) > 1) {
+            throw new MalformedResponseException(
+                'PayPal captured order carries ' . count($captures) . ' captures; only a single capture per order is supported',
+            );
+        }
+
+        return $this->captureAttempt(payload: $captures[0], operationId: $operationId, requestInfo: $requestInfo);
     }
 
     /**
@@ -94,7 +131,8 @@ final readonly class PayPalResponseMapper
         $id = $this->id(value: PayPalPayload::string(payload: $payload, key: 'id'), name: 'PayPal refund id');
         $status = PayPalPayload::string(payload: $payload, key: 'status');
         $amount = PayPalMoney::decode(payload: PayPalPayload::object(payload: $payload, key: 'amount'));
-        $payment = $fallbackPayment ?? $this->captureReference(payload: $payload);
+        $payment = $this->captureReference(payload: $payload) ?? $fallbackPayment
+            ?? throw new MalformedResponseException('PayPal refund response must reference a capture');
         [$createdAt, $updatedAt] = $this->times(payload: $payload, receivedAt: $requestInfo->receivedAt);
         $state = self::refundState(status: $status);
 
@@ -199,7 +237,7 @@ final readonly class PayPalResponseMapper
     /**
      * @param array<string, mixed> $payload
      */
-    private function captureReference(array $payload): PaymentReference
+    private function captureReference(array $payload): ?PaymentReference
     {
         foreach (PayPalPayload::objectList(payload: $payload, key: 'links') as $link) {
             if (($link['rel'] ?? null) !== 'up' || !is_string($link['href'] ?? null)) {
@@ -211,7 +249,7 @@ final readonly class PayPalResponseMapper
             }
         }
 
-        throw new MalformedResponseException('PayPal refund response does not identify its capture');
+        return null;
     }
 
     /**

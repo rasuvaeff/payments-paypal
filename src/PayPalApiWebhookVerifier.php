@@ -4,13 +4,21 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\PaymentsPayPal;
 
-use Rasuvaeff\Payments\RequestBuilderInterface;
+use Rasuvaeff\Payments\RawJsonRequestBuilderInterface;
 use Rasuvaeff\Payments\ResponseDecoderInterface;
 use Rasuvaeff\Payments\TransportInterface;
 use Rasuvaeff\Payments\WebhookInput;
 
 /**
  * Verifies PayPal transmissions through the official verification endpoint.
+ *
+ * The received body is forwarded byte for byte. A webhook signature attests
+ * exactly the bytes that were signed, so the document sent for verification
+ * must be the document that arrived: decoding and re-encoding it does not
+ * round-trip in PHP — non-ASCII gets escaped, an empty JSON object becomes an
+ * empty array, a trailing zero disappears — and it would also mean attesting
+ * one representation while {@see PayPalWebhookValidator} and the payload
+ * mapper act on another.
  *
  * @api
  */
@@ -23,7 +31,7 @@ final readonly class PayPalApiWebhookVerifier implements PayPalWebhookVerifierIn
         string $webhookId,
         private PayPalAccessTokenProviderInterface $accessTokenProvider,
         private TransportInterface $transport,
-        private RequestBuilderInterface $requestBuilder,
+        private RawJsonRequestBuilderInterface $requestBuilder,
         private ResponseDecoderInterface $responseDecoder,
         private PayPalGatewayConfig $config = new PayPalGatewayConfig(),
     ) {
@@ -56,22 +64,51 @@ final readonly class PayPalApiWebhookVerifier implements PayPalWebhookVerifierIn
         if (!is_array($event) || array_is_list($event)) {
             return false;
         }
-        $request = $this->requestBuilder->build(
+
+        try {
+            $body = $this->verificationBody(headers: $headers, rawEvent: $input->rawBody);
+        } catch (\JsonException) {
+            return false;
+        }
+        $request = $this->requestBuilder->buildRawJson(
             method: 'POST',
             uri: $this->config->apiBaseUri . '/v1/notifications/verify-webhook-signature',
-            data: [
-                'auth_algo' => $headers['PayPal-Auth-Algo'],
-                'cert_url' => $headers['PayPal-Cert-Url'],
-                'transmission_id' => $headers['PayPal-Transmission-Id'],
-                'transmission_sig' => $headers['PayPal-Transmission-Sig'],
-                'transmission_time' => $headers['PayPal-Transmission-Time'],
-                'webhook_id' => $this->webhookId,
-                'webhook_event' => $event,
-            ],
+            body: $body,
             auth: $this->accessTokenProvider->authentication(),
         );
         $payload = $this->responseDecoder->decode(response: $this->transport->send(request: $request));
 
         return ($payload['verification_status'] ?? null) === 'SUCCESS';
+    }
+
+    /**
+     * Assembles the verification request around the untouched event bytes.
+     *
+     * Only the surrounding fields — our own header values and webhook id — go
+     * through `json_encode`; `webhook_event` is spliced in exactly as received.
+     *
+     * @param array<string, string> $headers
+     * @return non-empty-string
+     * @throws \JsonException
+     */
+    private function verificationBody(array $headers, string $rawEvent): string
+    {
+        $fields = [
+            'auth_algo' => $headers['PayPal-Auth-Algo'],
+            'cert_url' => $headers['PayPal-Cert-Url'],
+            'transmission_id' => $headers['PayPal-Transmission-Id'],
+            'transmission_sig' => $headers['PayPal-Transmission-Sig'],
+            'transmission_time' => $headers['PayPal-Transmission-Time'],
+            'webhook_id' => $this->webhookId,
+        ];
+        $parts = [];
+
+        foreach ($fields as $name => $value) {
+            $parts[] = json_encode($name, JSON_THROW_ON_ERROR) . ':' . json_encode($value, JSON_THROW_ON_ERROR);
+        }
+
+        $parts[] = '"webhook_event":' . $rawEvent;
+
+        return '{' . implode(',', $parts) . '}';
     }
 }

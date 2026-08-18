@@ -76,6 +76,41 @@ final class PayPalWebhookTest
             'webhook_id' => 'WH_ID_1',
             'webhook_event' => ['id' => 'WH_EVENT_1', 'event_type' => 'PAYMENT.CAPTURE.COMPLETED', 'create_time' => '2026-08-04T10:01:00Z', 'resource' => ['id' => 'CAPTURE_1', 'status' => 'COMPLETED', 'amount' => ['currency_code' => 'USD', 'value' => '25.99']]],
         ]);
+        Assert::string((string) $request->getBody())
+            ->contains('"webhook_event":' . Fixture::read(name: 'webhook-capture-completed'));
+    }
+
+    /**
+     * The signature covers the exact bytes PayPal sent, so those exact bytes
+     * are what gets verified. A decode/re-encode round trip in PHP is not
+     * lossless — it escapes non-ASCII, renders an empty object as an empty
+     * array and drops a trailing zero — so a verifier built that way attests a
+     * document that differs from the one the mapper later acts on.
+     */
+    public function forwardsTheReceivedBytesWithoutReserializing(): void
+    {
+        $factory = new Psr17Factory();
+        $transport = new QueueTransport(new Response(status: 200, body: '{"verification_status":"SUCCESS"}'));
+        $raw = '{"id":"WH_EVENT_1","note":"Café","custom":{},"rate":1.50,"event_type":"PAYMENT.CAPTURE.COMPLETED"}';
+        $verifier = new PayPalApiWebhookVerifier(
+            webhookId: 'WH_ID_1',
+            accessTokenProvider: new FixedTokenProvider(),
+            transport: $transport,
+            requestBuilder: new JsonRequestBuilder(requestFactory: $factory, streamFactory: $factory),
+            responseDecoder: new PayPalResponseDecoder(),
+        );
+
+        Assert::true($verifier->verify(input: $this->input(body: $raw)));
+
+        $sent = (string) $transport->requests[0]->getBody();
+
+        Assert::string($sent)->contains('"webhook_event":' . $raw);
+        Assert::string($sent)->contains('"note":"Café"');
+        Assert::string($sent)->contains('"custom":{}');
+        Assert::string($sent)->contains('"rate":1.50');
+        Assert::false(str_contains($sent, 'Caf\\u00e9'));
+        Assert::false(str_contains($sent, '"custom":[]'));
+        Assert::same(json_decode($sent, associative: true)['webhook_event']['id'] ?? null, 'WH_EVENT_1');
     }
 
     public function networkVerifierAcceptsOnlySuccessfulVerification(): void

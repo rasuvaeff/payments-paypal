@@ -1,11 +1,34 @@
 # Changelog
 
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
 ## Unreleased
+
+### Security
+
+- Webhook verification forwards the received body byte for byte instead of a
+  decode/re-encode round trip. PHP escapes non-ASCII, renders `{}` as `[]` and
+  drops a trailing zero, so the verified document was not the received one —
+  and not the one the mapper acts on either.
+- A multi-unit order or an order with several captures is refused with
+  `MalformedResponseException` instead of silently reporting the first element,
+  which under-reported the authoritative amount reconciliation compares against
+  the order.
+- `PayPalCredentials` and `PayPalAccessToken` hide their secret from
+  `__debugInfo()` and refuse serialization; the token is no longer a public
+  property.
 
 ### Added
 
+- `PayPalPsr16TokenProvider` (and `PayPalGatewayFactory::withSharedCachedOAuth()`)
+  caches the access token in a PSR-16 cache, so the OAuth exchange is paid once
+  per token lifetime under php-fpm — where the in-process
+  `PayPalCachedTokenProvider` only ever caches within a single request.
 - PayPal Orders, captures, refunds, OAuth and webhook adapter.
-- `PayPalAccessToken` (`->token`, `->expiresAt`) and
+- `PayPalAccessToken` (`->token()`, `->expiresAt`) and
   `PayPalExpiringAccessTokenProviderInterface`: the OAuth provider now reports
   the expiry PayPal returned, which is what makes caching possible.
 - `PayPalCachedTokenProvider` — reuses a token until a configurable safety
@@ -20,6 +43,8 @@
 
 ### Changed
 
+- A refund's payment reference is taken from the response first and falls back
+  to the request, matching the Stripe adapter.
 - `PayPalOAuthTokenProvider` requires a PSR-20 clock and gained
   `accessToken(): PayPalAccessToken`; `expires_in` is validated (integer,
   non-negative) instead of being discarded.

@@ -8,9 +8,16 @@ use Psr\Clock\ClockInterface;
 use Rasuvaeff\Payments\AuthContext;
 
 /**
- * Caches an access token from an expiring provider and reuses it until a
- * safety margin before its reported expiry, so the OAuth round trip is paid
- * once per token lifetime instead of once per API call.
+ * Caches an access token from an expiring provider in memory and reuses it
+ * until a safety margin before its reported expiry.
+ *
+ * The cache lives as long as this object does. Under php-fpm that is one
+ * request: it saves the second and third API call within that request — a
+ * webhook verification plus a gateway call, say — and exchanges a fresh token
+ * on the next request. To pay the OAuth round trip once per *token lifetime*
+ * the cache has to outlive the request: run on a long-lived worker
+ * (RoadRunner, Swoole), or use {@see PayPalPsr16TokenProvider}, which shares
+ * one token across processes.
  *
  * The margin exists because the provider's clock and PayPal's may disagree:
  * with the default 60 seconds a token is treated as expired 60 seconds
@@ -38,13 +45,13 @@ final class PayPalCachedTokenProvider implements PayPalAccessTokenProviderInterf
     #[\Override]
     public function authentication(): AuthContext
     {
-        return AuthContext::bearer(token: $this->currentToken()->token);
+        return $this->currentToken()->authentication();
     }
 
     private function currentToken(): PayPalAccessToken
     {
         if (
-            !$this->cached instanceof \Rasuvaeff\PaymentsPayPal\PayPalAccessToken
+            !$this->cached instanceof PayPalAccessToken
             || $this->clock->now()->getTimestamp() >= $this->cached->expiresAt->getTimestamp() - $this->safetyMarginSeconds
         ) {
             $this->cached = $this->provider->accessToken();

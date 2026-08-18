@@ -25,6 +25,7 @@
         "psr/clock": "^1.0",
         "psr/http-client": "^1.0",
         "psr/http-message": "^2.0",
+        "psr/simple-cache": "^3.0",
         "rasuvaeff/payments": "^0.1"
     },
     "require-dev": {
