@@ -15,6 +15,10 @@ Provider-neutral PayPal Orders, captures, refunds, OAuth and network-verified we
 
 PHP 8.3-8.5, `rasuvaeff/payments` and a PSR-18-backed transport configuration.
 
+`psr/simple-cache` is optional: install it only to use
+`PayPalPsr16TokenProvider` (see *Access tokens*). Nothing else in the package
+touches it.
+
 ## Installation
 
 ```bash
@@ -71,6 +75,10 @@ container dies with the request, so the next one exchanges a fresh token. To
 pay the OAuth round trip once per *token lifetime* the cache has to outlive the
 request: either run on a long-lived worker (RoadRunner, Swoole), or share one
 token through a PSR-16 cache:
+
+```bash
+composer require psr/simple-cache
+```
 
 ```php
 use Rasuvaeff\PaymentsPayPal\PayPalPsr16TokenProvider;

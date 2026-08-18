@@ -15,6 +15,10 @@
 
 PHP 8.3-8.5, `rasuvaeff/payments` и настроенный транспорт на базе PSR-18.
 
+`psr/simple-cache` опционален: ставьте его только для
+`PayPalPsr16TokenProvider` (см. «Access-токены»). Больше ничто в пакете его не
+касается.
+
 ## Установка
 
 ```bash
@@ -70,6 +74,10 @@ $cache = new PayPalCachedTokenProvider(
 вместе с запросом, и следующий обменяет свежий токен. Чтобы платить OAuth
 round trip раз за *время жизни токена*, кэш должен пережить запрос: либо
 долгоживущий воркер (RoadRunner, Swoole), либо общий токен через PSR-16:
+
+```bash
+composer require psr/simple-cache
+```
 
 ```php
 use Rasuvaeff\PaymentsPayPal\PayPalPsr16TokenProvider;

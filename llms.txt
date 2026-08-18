@@ -37,6 +37,8 @@ Token providers:
   in-process: under php-fpm it lasts one request, so it saves the second call
   within a request, not the OAuth round trip per token lifetime.
 - `PayPalPsr16TokenProvider(provider, cache, clock, cacheKey, safetyMarginSeconds = 60)`
+  requires the optional `psr/simple-cache` (`suggest`, not `require` — install it
+  only for this class; every other class works without it).
   caches in a PSR-16 cache, so one token serves every process until it expires.
   This is the variant for php-fpm. TTL already subtracts the margin; a token
   already inside its margin is used but not stored. Wire it in one call with

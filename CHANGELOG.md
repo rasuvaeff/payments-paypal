@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   caches the access token in a PSR-16 cache, so the OAuth exchange is paid once
   per token lifetime under php-fpm — where the in-process
   `PayPalCachedTokenProvider` only ever caches within a single request.
+  `psr/simple-cache` is a `suggest`, not a `require`: consumers who do not use
+  that provider are not made to install it.
 - PayPal Orders, captures, refunds, OAuth and webhook adapter.
 - `PayPalAccessToken` (`->token()`, `->expiresAt`) and
   `PayPalExpiringAccessTokenProviderInterface`: the OAuth provider now reports

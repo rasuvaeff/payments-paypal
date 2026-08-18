@@ -25,7 +25,6 @@
         "psr/clock": "^1.0",
         "psr/http-client": "^1.0",
         "psr/http-message": "^2.0",
-        "psr/simple-cache": "^3.0",
         "rasuvaeff/payments": "^0.1"
     },
     "require-dev": {
@@ -34,6 +33,7 @@
         "infection/infection": "^0.33",
         "maglnet/composer-require-checker": "^4.17",
         "nyholm/psr7": "^1.8",
+        "psr/simple-cache": "^3.0",
         "rasuvaeff/payments-testing": "^0.1",
         "rasuvaeff/property-testing-testo": "^0.6",
         "rasuvaeff/rector-named-literals": "^1.0",
@@ -42,6 +42,9 @@
         "testo/bridge-infection": "^0.1.6",
         "testo/testo": "^0.10.25",
         "vimeo/psalm": "^6.16"
+    },
+    "suggest": {
+        "psr/simple-cache": "^3.0 to enable PayPalPsr16TokenProvider, the shared access-token cache that survives a php-fpm request"
     },
     "repositories": [
         {
@@ -109,7 +112,7 @@
             "@rector",
             "@bc-check"
         ],
-        "require-checker": "composer-require-checker check composer.json",
+        "require-checker": "composer-require-checker check --config-file=composer-require-checker.json composer.json",
         "test": "testo --suite=Unit",
         "test:coverage": "testo --suite=Unit --coverage --coverage-clover=build/coverage.xml",
         "test:coverage:ci": "testo --suite=Unit --coverage-clover=build/coverage.xml",

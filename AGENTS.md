@@ -37,6 +37,14 @@ No PHP/Composer on the host. Use `make build`, `make test`, `make mutation`,
   define `__debugInfo()` and refuse `__serialize()`; the token is private,
   reachable via `authentication()` or `token()`. Keep it that way — a public
   property lands in `json_encode()` of the containing object.
+- **`psr/simple-cache` is a `suggest`, not a `require`.** Only
+  `PayPalPsr16TokenProvider` needs it, so consumers who never cache a token
+  across processes are not made to install it. `Psr\SimpleCache\CacheInterface`
+  is therefore whitelisted in `composer-require-checker.json`; the class still
+  loads without the package because PHP resolves property and parameter types
+  lazily. If you add another optional integration, follow the same three steps
+  (`suggest` + `require-dev` + symbol whitelist) and re-check that the package
+  loads with the dependency absent.
 - **`PayPalCachedTokenProvider` is in-process.** Under php-fpm it caches within
   one request only; `PayPalPsr16TokenProvider` is the cross-process variant.
   Do not describe either as saving the OAuth round trip per token lifetime
