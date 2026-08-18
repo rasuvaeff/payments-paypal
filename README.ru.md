@@ -28,15 +28,77 @@ JSON builder, decoder и PSR clock. Для создания заказа исп�
 `PaymentMethodReference(id: 'paypal', kind: 'paypal')`. Capture возвращает
 payment attempt со ссылкой вида `capture`; она передаётся в `CreateRefundRequest`.
 
-Для production-webhook соберите `PayPalApiWebhookVerifier`,
-`PayPalWebhookValidator`, extractor/recognizer и payload mapper с core
-`WebhookProcessor`.
+Быстрее всего — через фабрику: она подключает PSR-18 клиент, JSON builder и
+decoder ошибок PayPal из PSR-реализаций:
+
+```php
+use Rasuvaeff\PaymentsPayPal\PayPalCredentials;
+use Rasuvaeff\PaymentsPayPal\PayPalGatewayFactory;
+
+$gateway = PayPalGatewayFactory::withCachedOAuth(
+    credentials: new PayPalCredentials(clientId: $id, clientSecret: $secret),
+    client: $psr18Client,
+    requestFactory: $psr17Factory,   // реализует обе фабрики — request и stream
+    clock: $clock,
+    config: new PayPalGatewayConfig(apiBaseUri: 'https://api-m.sandbox.paypal.com', sandbox: true),
+);
+```
+
+### Access-токены
+
+`PayPalOAuthTokenProvider` обменивает креденшалы при **каждом** вызове.
+Оберните его в `PayPalCachedTokenProvider` (это и делает `withCachedOAuth`
+выше), чтобы переиспользовать токен до margin'а до истечения срока,
+отчитанного PayPal:
+
+```php
+use Rasuvaeff\PaymentsPayPal\PayPalCachedTokenProvider;
+use Rasuvaeff\PaymentsPayPal\PayPalOAuthTokenProvider;
+
+$provider = new PayPalOAuthTokenProvider(...);          // реализует PayPalExpiringAccessTokenProviderInterface
+$token = $provider->accessToken();                      // PayPalAccessToken: ->token, ->expiresAt
+
+$cache = new PayPalCachedTokenProvider(
+    provider: $provider,
+    clock: $clock,
+    safetyMarginSeconds: 60,                            // обновлять за 60с; 0 отключает
+);
+```
+
+Для своей композиции у `PayPalGatewayFactory::create()` есть параметр под любой
+`PayPalAccessTokenProviderInterface`; ручная сборка `new PayPalGateway(...)`
+тоже доступна.
+
+### Вебхуки
+
+Для production-webhook используйте фабрику — она собирает
+`PayPalApiWebhookVerifier` (официальный сетевой verification endpoint),
+`PayPalWebhookValidator`, extractor/recognizer и payload mapper вокруг core
+`WebhookProcessor`. На вашей стороне остаётся только durable-граница —
+event store и режим подтверждения:
+
+```php
+use Rasuvaeff\Payments\QueuedWebhookEventAcceptance;
+use Rasuvaeff\PaymentsPayPal\PayPalWebhookProcessorFactory;
+
+$processor = PayPalWebhookProcessorFactory::create(
+    webhookId: 'WH_...',
+    accessTokenProvider: $cache,        // или любой токен-провайдер
+    client: $psr18Client,
+    requestFactory: $psr17Factory,
+    clock: $clock,
+    eventStore: $eventStore,
+    eventAcceptance: new QueuedWebhookEventAcceptance(queue: $queue),
+);
+```
 
 ## Безопасность
 
 Credentials и OAuth-токены остаются в заголовках. Webhook принимается только
 после ответа `SUCCESS` от verification endpoint PayPal. В durable event попадают
 только allow-listed scalar-наблюдения без raw body, подписей и credentials.
+Access-токены живут только в памяти — `PayPalAccessToken` помечен
+`#[\SensitiveParameter]`, поэтому PHP маскирует его в stack trace.
 
 ## Примеры
 

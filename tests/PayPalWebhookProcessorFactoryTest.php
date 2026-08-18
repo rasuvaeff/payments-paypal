@@ -1,0 +1,140 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Rasuvaeff\PaymentsPayPal\Tests;
+
+use Nyholm\Psr7\Factory\Psr17Factory;
+use Nyholm\Psr7\Response;
+use Rasuvaeff\Payments\ObservedPaymentEvent;
+use Rasuvaeff\Payments\PaymentProvider;
+use Rasuvaeff\Payments\ProcessedWebhook;
+use Rasuvaeff\Payments\WebhookAcknowledgementPolicy;
+use Rasuvaeff\Payments\WebhookEventAcceptanceInterface;
+use Rasuvaeff\Payments\WebhookEventQueueInterface;
+use Rasuvaeff\Payments\WebhookEventStoreInterface;
+use Rasuvaeff\Payments\WebhookInput;
+use Rasuvaeff\PaymentsPayPal\PayPalWebhookProcessorFactory;
+use Testo\Assert;
+use Testo\Codecov\Covers;
+use Testo\Test;
+
+#[Test]
+#[Covers(PayPalWebhookProcessorFactory::class)]
+final class PayPalWebhookProcessorFactoryTest
+{
+    public function assemblesAWorkingWebhookPipeline(): void
+    {
+        $factory = new Psr17Factory();
+        $client = new QueueHttpClient(new Response(status: 200, body: '{"verification_status":"SUCCESS"}'));
+        $eventStore = new InMemoryEventStore();
+        $queue = new RecordingQueue();
+        $processor = PayPalWebhookProcessorFactory::create(
+            webhookId: 'WH_ID_1',
+            accessTokenProvider: new FixedTokenProvider(),
+            client: $client,
+            requestFactory: $factory,
+            clock: new FixedClock(),
+            eventStore: $eventStore,
+            eventAcceptance: new QueuedAcceptance(queue: $queue),
+        );
+
+        $result = $processor->process(input: $this->input());
+        $sent = $client->requests[0];
+
+        Assert::instanceOf($result, ProcessedWebhook::class);
+        Assert::same($result->event->providerEventId, 'WH_EVENT_1');
+        Assert::same($queue->accepted?->providerEventId, 'WH_EVENT_1');
+        Assert::same((string) $sent->getUri(), 'https://api-m.paypal.com/v1/notifications/verify-webhook-signature');
+        Assert::same($sent->getHeaderLine('Authorization'), 'Bearer test-access-token');
+    }
+
+    public function honorsThePassedConfiguration(): void
+    {
+        $factory = new Psr17Factory();
+        $client = new QueueHttpClient(new Response(status: 200, body: '{"verification_status":"SUCCESS"}'));
+        $processor = PayPalWebhookProcessorFactory::create(
+            webhookId: 'WH_ID_1',
+            accessTokenProvider: new FixedTokenProvider(),
+            client: $client,
+            requestFactory: $factory,
+            clock: new FixedClock(),
+            eventStore: new InMemoryEventStore(),
+            eventAcceptance: new QueuedAcceptance(queue: new RecordingQueue()),
+            config: new \Rasuvaeff\PaymentsPayPal\PayPalGatewayConfig(apiBaseUri: 'https://api-m.sandbox.paypal.com'),
+        );
+
+        $processor->process(input: $this->input());
+
+        Assert::same((string) $client->requests[0]->getUri(), 'https://api-m.sandbox.paypal.com/v1/notifications/verify-webhook-signature');
+    }
+
+    private function input(): WebhookInput
+    {
+        return new WebhookInput(
+            rawBody: Fixture::read(name: 'webhook-capture-completed'),
+            provider: new PaymentProvider(value: 'paypal'),
+            headers: [
+                'PayPal-Auth-Algo' => 'SHA256withRSA',
+                'PayPal-Cert-Url' => 'https://api.paypal.com/cert.pem',
+                'PayPal-Transmission-Id' => 'transmission-1',
+                'PayPal-Transmission-Sig' => 'signature-1',
+                'PayPal-Transmission-Time' => '2026-08-04T10:01:00Z',
+            ],
+        );
+    }
+}
+
+final class InMemoryEventStore implements WebhookEventStoreInterface
+{
+    /** @var array<string, true> */
+    private array $claims = [];
+
+    #[\Override]
+    public function claim(PaymentProvider $provider, string $providerEventId): bool
+    {
+        $key = $provider->value . ':' . $providerEventId;
+
+        if (isset($this->claims[$key])) {
+            return false;
+        }
+
+        $this->claims[$key] = true;
+
+        return true;
+    }
+
+    #[\Override]
+    public function release(PaymentProvider $provider, string $providerEventId): void
+    {
+        unset($this->claims[$provider->value . ':' . $providerEventId]);
+    }
+}
+
+final readonly class QueuedAcceptance implements WebhookEventAcceptanceInterface
+{
+    public function __construct(private WebhookEventQueueInterface $queue) {}
+
+    #[\Override]
+    public function policy(): WebhookAcknowledgementPolicy
+    {
+        return WebhookAcknowledgementPolicy::AfterValidation;
+    }
+
+    #[\Override]
+    public function accept(ObservedPaymentEvent $event): void
+    {
+        $this->queue->enqueue(event: $event);
+    }
+}
+
+final class RecordingQueue implements WebhookEventQueueInterface
+{
+    public ?ObservedPaymentEvent $accepted = null;
+
+    #[\Override]
+    public function enqueue(ObservedPaymentEvent $event): void
+    {
+        $this->accepted = $event;
+    }
+}

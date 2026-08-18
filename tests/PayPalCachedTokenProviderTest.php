@@ -1,0 +1,96 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Rasuvaeff\PaymentsPayPal\Tests;
+
+use Nyholm\Psr7\Factory\Psr17Factory;
+use Nyholm\Psr7\Response;
+use Rasuvaeff\Payments\FormRequestBuilder;
+use Rasuvaeff\PaymentsPayPal\PayPalCachedTokenProvider;
+use Rasuvaeff\PaymentsPayPal\PayPalCredentials;
+use Rasuvaeff\PaymentsPayPal\PayPalOAuthTokenProvider;
+use Rasuvaeff\PaymentsPayPal\PayPalResponseDecoder;
+use Testo\Assert;
+use Testo\Codecov\Covers;
+use Testo\Expect;
+use Testo\Test;
+
+#[Test]
+#[Covers(PayPalCachedTokenProvider::class)]
+final class PayPalCachedTokenProviderTest
+{
+    public function reusesTheTokenUntilTheSafetyMargin(): void
+    {
+        $clock = new MutableClock(timestamp: FixedClock::NOW);
+        $transport = new QueueTransport(
+            new Response(status: 200, body: '{"access_token":"token-1","expires_in":3600}'),
+            new Response(status: 200, body: '{"access_token":"token-2","expires_in":3600}'),
+        );
+        $cache = new PayPalCachedTokenProvider(
+            provider: $this->provider(transport: $transport, clock: $clock),
+            clock: $clock,
+            safetyMarginSeconds: 60,
+        );
+
+        Assert::same($cache->authentication()->headers(), ['Authorization' => 'Bearer token-1']);
+        Assert::same($cache->authentication()->headers(), ['Authorization' => 'Bearer token-1']);
+        Assert::same(count($transport->requests), 1);
+
+        $clock->advanceTo(timestamp: FixedClock::NOW + 3539);
+        Assert::same($cache->authentication()->headers(), ['Authorization' => 'Bearer token-1']);
+        Assert::same(count($transport->requests), 1);
+
+        $clock->advanceTo(timestamp: FixedClock::NOW + 3540);
+        Assert::same($cache->authentication()->headers(), ['Authorization' => 'Bearer token-2']);
+        Assert::same(count($transport->requests), 2);
+    }
+
+    public function exchangesOncePerFreshTokenWithZeroMargin(): void
+    {
+        $clock = new MutableClock(timestamp: FixedClock::NOW);
+        $transport = new QueueTransport(
+            new Response(status: 200, body: '{"access_token":"token-1","expires_in":60}'),
+            new Response(status: 200, body: '{"access_token":"token-2","expires_in":60}'),
+        );
+        $cache = new PayPalCachedTokenProvider(
+            provider: $this->provider(transport: $transport, clock: $clock),
+            clock: $clock,
+            safetyMarginSeconds: 0,
+        );
+
+        Assert::same($cache->authentication()->headers(), ['Authorization' => 'Bearer token-1']);
+
+        $clock->advanceTo(timestamp: FixedClock::NOW + 59);
+        Assert::same($cache->authentication()->headers(), ['Authorization' => 'Bearer token-1']);
+        Assert::same(count($transport->requests), 1);
+
+        $clock->advanceTo(timestamp: FixedClock::NOW + 60);
+        Assert::same($cache->authentication()->headers(), ['Authorization' => 'Bearer token-2']);
+        Assert::same(count($transport->requests), 2);
+    }
+
+    public function rejectsANegativeSafetyMargin(): void
+    {
+        Expect::exception(\InvalidArgumentException::class)
+            ->withMessage('PayPal token cache safety margin cannot be negative');
+        new PayPalCachedTokenProvider(
+            provider: $this->provider(transport: new QueueTransport(), clock: new FixedClock()),
+            clock: new FixedClock(),
+            safetyMarginSeconds: -1,
+        );
+    }
+
+    private function provider(QueueTransport $transport, \Psr\Clock\ClockInterface $clock): PayPalOAuthTokenProvider
+    {
+        $factory = new Psr17Factory();
+
+        return new PayPalOAuthTokenProvider(
+            credentials: new PayPalCredentials(clientId: 'client', clientSecret: 'secret'),
+            transport: $transport,
+            formRequestBuilder: new FormRequestBuilder(requestFactory: $factory, streamFactory: $factory),
+            responseDecoder: new PayPalResponseDecoder(),
+            clock: $clock,
+        );
+    }
+}

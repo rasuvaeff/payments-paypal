@@ -8,11 +8,51 @@ Install: `composer require rasuvaeff/payments-paypal`
 - Refunds require a PayPal capture reference.
 - Use integer `Money`; the adapter performs ISO exponent conversion without floats.
 - Production webhooks require `PayPalApiWebhookVerifier` and exact raw body bytes.
+- Access tokens live in memory only; never log or persist them.
 
 ## API
 
 `PayPalGateway` implements `PaymentGatewayInterface`, `CaptureGatewayInterface`,
-and `RefundGatewayInterface`. `PayPalOAuthTokenProvider` exchanges
-`PayPalCredentials`; cache it with an expiry-aware decorator. Webhook components:
-`PayPalWebhookValidator`, `PayPalWebhookEventTypeExtractor`,
-`PayPalWebhookEventRecognizer`, `PayPalWebhookPayloadMapper`.
+and `RefundGatewayInterface`.
+
+Token providers:
+
+- `PayPalOAuthTokenProvider` implements `PayPalExpiringAccessTokenProviderInterface`:
+  `accessToken(): PayPalAccessToken` (->token, ->expiresAt from `expires_in`).
+  It exchanges `PayPalCredentials` on every call.
+- `PayPalCachedTokenProvider(provider, clock, safetyMarginSeconds = 60)` wraps
+  an expiring provider and reuses the token until the safety margin before
+  expiry; margin 0 disables it. Not thread-safe by design.
+
+Factories (default composition from PSR implementations):
+
+```php
+$gateway = PayPalGatewayFactory::withCachedOAuth(
+    credentials: new PayPalCredentials(clientId: $id, clientSecret: $secret),
+    client: $psr18Client,
+    requestFactory: $psr17Factory, // request+stream factory in one
+    clock: $clock,
+    safetyMarginSeconds: 60,
+    config: $optionalPayPalGatewayConfig,
+);
+// or PayPalGatewayFactory::create(accessTokenProvider: ..., client: ..., ...)
+// with any PayPalAccessTokenProviderInterface.
+
+$processor = PayPalWebhookProcessorFactory::create(
+    webhookId: 'WH_...',
+    accessTokenProvider: $tokenProvider,
+    client: $psr18Client,
+    requestFactory: $psr17Factory,
+    clock: $clock,
+    eventStore: $eventStore,          // application-owned
+    eventAcceptance: $acceptance,     // Queued...|Synchronous...
+    config: $optionalConfig,
+);
+```
+
+Webhook components (for manual composition): `PayPalApiWebhookVerifier`
+(implements `PayPalWebhookVerifierInterface`), `PayPalWebhookValidator`,
+`PayPalWebhookEventTypeExtractor`, `PayPalWebhookEventRecognizer`,
+`PayPalWebhookPayloadMapper`. Manual gateway composition needs
+`PayPalGatewayConfig` (HTTPS base URI, sandbox flag) and
+`PayPalResponseDecoder` (the `name/message/debug_id/details` error envelope).

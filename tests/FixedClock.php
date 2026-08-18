@@ -8,7 +8,9 @@ use Psr\Clock\ClockInterface;
 
 final readonly class FixedClock implements ClockInterface
 {
-    public function __construct(private \DateTimeImmutable $now = new \DateTimeImmutable('2026-08-04T10:03:00Z')) {}
+    public const int NOW = 1_785_837_780;
+
+    public function __construct(private \DateTimeImmutable $now = new \DateTimeImmutable('@' . self::NOW)) {}
 
     #[\Override]
     public function now(): \DateTimeImmutable

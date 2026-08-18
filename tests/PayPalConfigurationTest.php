@@ -7,6 +7,7 @@ namespace Rasuvaeff\PaymentsPayPal\Tests;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7\Response;
 use Rasuvaeff\Payments\FormRequestBuilder;
+use Rasuvaeff\PaymentsPayPal\PayPalAccessToken;
 use Rasuvaeff\PaymentsPayPal\PayPalCredentials;
 use Rasuvaeff\PaymentsPayPal\PayPalGatewayConfig;
 use Rasuvaeff\PaymentsPayPal\PayPalOAuthTokenProvider;
@@ -21,15 +22,24 @@ use Testo\Test;
 #[Covers(PayPalCredentials::class)]
 #[Covers(PayPalGatewayConfig::class)]
 #[Covers(PayPalOAuthTokenProvider::class)]
+#[Covers(PayPalAccessToken::class)]
 final class PayPalConfigurationTest
 {
-    public function exchangesCredentialsForBearerAuthentication(): void
+    public function exchangesCredentialsForABearerTokenWithExpiry(): void
     {
         $factory = new Psr17Factory();
-        $transport = new QueueTransport(new Response(status: 200, body: '{"access_token":"oauth-token","expires_in":3600}'));
-        $provider = new PayPalOAuthTokenProvider(credentials: new PayPalCredentials(clientId: 'client', clientSecret: 'secret'), transport: $transport, formRequestBuilder: new FormRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder());
+        $transport = new QueueTransport(
+            new Response(status: 200, body: '{"access_token":"oauth-token","expires_in":3600}'),
+            new Response(status: 200, body: '{"access_token":"oauth-token","expires_in":3600}'),
+        );
+        $provider = new PayPalOAuthTokenProvider(credentials: new PayPalCredentials(clientId: 'client', clientSecret: 'secret'), transport: $transport, formRequestBuilder: new FormRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder(), clock: new FixedClock());
 
+        $token = $provider->accessToken();
+
+        Assert::same($token->token, 'oauth-token');
+        Assert::same($token->expiresAt->getTimestamp(), FixedClock::NOW + 3600);
         Assert::same($provider->authentication()->headers(), ['Authorization' => 'Bearer oauth-token']);
+        Assert::same(count($transport->requests), 2);
         Assert::same($transport->requests[0]->getMethod(), 'POST');
         Assert::same((string) $transport->requests[0]->getUri(), 'https://api-m.paypal.com/v1/oauth2/token');
         Assert::same($transport->requests[0]->getHeaderLine('Authorization'), 'Basic ' . base64_encode('client:secret'));
@@ -40,7 +50,7 @@ final class PayPalConfigurationTest
     public function rejectsInvalidAccessTokens(string $body): void
     {
         $factory = new Psr17Factory();
-        $provider = new PayPalOAuthTokenProvider(credentials: new PayPalCredentials(clientId: 'client', clientSecret: 'secret'), transport: new QueueTransport(new Response(status: 200, body: $body)), formRequestBuilder: new FormRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder());
+        $provider = new PayPalOAuthTokenProvider(credentials: new PayPalCredentials(clientId: 'client', clientSecret: 'secret'), transport: new QueueTransport(new Response(status: 200, body: $body)), formRequestBuilder: new FormRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder(), clock: new FixedClock());
 
         Expect::exception(\UnexpectedValueException::class)
             ->withMessage('PayPal OAuth response contains an invalid access token');
@@ -56,13 +66,54 @@ final class PayPalConfigurationTest
         yield 'oversized token' => ['{"access_token":"' . str_repeat('a', 4097) . '"}'];
     }
 
-    public function acceptsBoundaryLengthAccessTokens(): void
+    #[DataProvider('invalidExpiryProvider')]
+    public function rejectsInvalidExpiry(string $body): void
+    {
+        $factory = new Psr17Factory();
+        $provider = new PayPalOAuthTokenProvider(credentials: new PayPalCredentials(clientId: 'client', clientSecret: 'secret'), transport: new QueueTransport(new Response(status: 200, body: $body)), formRequestBuilder: new FormRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder(), clock: new FixedClock());
+
+        Expect::exception(\UnexpectedValueException::class)
+            ->withMessage('PayPal OAuth response contains an invalid expiry');
+        $provider->accessToken();
+    }
+
+    public static function invalidExpiryProvider(): iterable
+    {
+        yield 'missing expiry' => ['{"access_token":"token"}'];
+        yield 'non-integer expiry' => ['{"access_token":"token","expires_in":"3600"}'];
+        yield 'negative expiry' => ['{"access_token":"token","expires_in":-1}'];
+    }
+
+    public function acceptsBoundaryLengthAccessTokensAndZeroExpiry(): void
     {
         $factory = new Psr17Factory();
         $boundary = str_repeat('a', 4096);
-        $provider = new PayPalOAuthTokenProvider(credentials: new PayPalCredentials(clientId: 'client', clientSecret: 'secret'), transport: new QueueTransport(new Response(status: 200, body: '{"access_token":"' . $boundary . '"}')), formRequestBuilder: new FormRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder());
+        $provider = new PayPalOAuthTokenProvider(credentials: new PayPalCredentials(clientId: 'client', clientSecret: 'secret'), transport: new QueueTransport(new Response(status: 200, body: '{"access_token":"' . $boundary . '","expires_in":0}')), formRequestBuilder: new FormRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder(), clock: new FixedClock());
 
-        Assert::same($provider->authentication()->headers(), ['Authorization' => 'Bearer ' . $boundary]);
+        $token = $provider->accessToken();
+
+        Assert::same($token->token, $boundary);
+        Assert::same($token->expiresAt->getTimestamp(), FixedClock::NOW);
+    }
+
+    #[DataProvider('invalidTokenProvider')]
+    public function rejectsInvalidTokenValueObjects(string $token, string $message): void
+    {
+        Expect::exception(\InvalidArgumentException::class)->withMessage($message);
+        new PayPalAccessToken(token: $token, expiresAt: new \DateTimeImmutable('@0'));
+    }
+
+    public static function invalidTokenProvider(): iterable
+    {
+        yield 'empty token' => ['', 'PayPal access token must not be empty'];
+        yield 'oversized token' => [str_repeat('a', 4097), 'PayPal access token must not exceed 4096 bytes'];
+    }
+
+    public function acceptsABoundaryLengthToken(): void
+    {
+        $token = new PayPalAccessToken(token: str_repeat('a', 4096), expiresAt: new \DateTimeImmutable('@0'));
+
+        Assert::same($token->token, str_repeat('a', 4096));
     }
 
     public function acceptsBoundaryLengthCredentials(): void
