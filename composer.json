@@ -46,18 +46,6 @@
     "suggest": {
         "psr/simple-cache": "^3.0 to enable PayPalPsr16TokenProvider, the shared access-token cache that survives a php-fpm request"
     },
-    "repositories": [
-        {
-            "type": "path",
-            "url": "../payments-testing",
-            "options": {
-                "symlink": false,
-                "versions": {
-                    "rasuvaeff/payments-testing": "0.1.0"
-                }
-            }
-        }
-    ],
     "autoload": {
         "psr-4": {
             "Rasuvaeff\\PaymentsPayPal\\": "src/"

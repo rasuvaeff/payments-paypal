@@ -8,42 +8,29 @@
         "summary": "build/infection-summary.log"
     },
     "testFramework": "testo",
-    "minMsi": 100,
+    "minMsi": 98.5,
+    // The gate is the number the suite actually reaches (98.5%, 395/401 killed
+    // on 2026-08-19), not 100 propped up by an ignore list. The six escapes are
+    // equivalent mutants:
+    //
+    // - ReturnRemoval on the three JsonException catch returns
+    //   (PayPalApiWebhookVerifier::verify, PayPalWebhookEventTypeExtractor::extract,
+    //   PayPalWebhookValidator::validate): with the return removed, execution
+    //   falls through to the immediately following guard, which re-derives the
+    //   same outcome — `!is_array($event)` / `!$decoded instanceof stdClass` /
+    //   the stdClass check all yield the same false/null/InvalidWebhook the
+    //   removed return produced.
+    // - LogicalOr in PayPalGatewayConfig::__construct: `$apiBaseUri === '' ||
+    //   $parts === false` → `&&`. parse_url() only returns false for strings
+    //   that also fail the following scheme check, so the scheme backstop
+    //   subsumes the `$parts === false` operand for every input.
+    // - ArrayItemRemoval on both `return [null, null]` exits of
+    //   PayPalResponseDecoder::firstDetail → `return [null]`. The list
+    //   destructuring in exception() assigns null to $parameter either way, so
+    //   both exit paths stay observationally identical.
+    //
+    // Raise the gate when the escapes are killed, never by ignoring them.
     "mutators": {
-        "@default": true,
-        // Equivalent mutants, verified 2026-08-17 (321/327 killed, 6 escapes).
-        //
-        // ReturnRemoval on the three JsonException catch returns: with the
-        // return removed, execution falls through to the immediately following
-        // guard which re-derives the exact same outcome — `!is_array($event)`
-        // / `!$decoded instanceof stdClass` / the stdClass check in the
-        // validator all yield the same false/null/InvalidWebhook('PayPal
-        // webhook body is not a JSON object') the removed return produced.
-        "ReturnRemoval": {
-            "ignore": [
-                "Rasuvaeff\\PaymentsPayPal\\PayPalApiWebhookVerifier::verify",
-                "Rasuvaeff\\PaymentsPayPal\\PayPalWebhookEventTypeExtractor::extract",
-                "Rasuvaeff\\PaymentsPayPal\\PayPalWebhookValidator::validate"
-            ]
-        },
-        // `$apiBaseUri === '' || $parts === false` → `&&`: parse_url() only
-        // returns false for strings that also fail the following scheme check
-        // (a false result leaves `$parts['scheme'] ?? null` null, never
-        // 'https'), so the scheme backstop subsumes the `$parts === false`
-        // operand for every input.
-        "LogicalOr": {
-            "ignore": [
-                "Rasuvaeff\\PaymentsPayPal\\PayPalGatewayConfig::__construct"
-            ]
-        },
-        // `return [null, null]` → `return [null]`: the list destructuring in
-        // exception() assigns null to $parameter either way (missing offset
-        // destructures to null with a non-fatal warning), so both firstDetail
-        // exit paths produce identical observable values.
-        "ArrayItemRemoval": {
-            "ignore": [
-                "Rasuvaeff\\PaymentsPayPal\\PayPalResponseDecoder::firstDetail"
-            ]
-        }
+        "@default": true
     }
 }
