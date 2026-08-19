@@ -49,16 +49,6 @@
     "repositories": [
         {
             "type": "path",
-            "url": "../payments",
-            "options": {
-                "symlink": false,
-                "versions": {
-                    "rasuvaeff/payments": "0.1.0"
-                }
-            }
-        },
-        {
-            "type": "path",
             "url": "../payments-testing",
             "options": {
                 "symlink": false,

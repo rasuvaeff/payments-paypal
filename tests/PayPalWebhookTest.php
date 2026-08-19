@@ -144,24 +144,29 @@ final class PayPalWebhookTest
 
     public static function verifierRejectionProvider(): iterable
     {
+        // A null override drops the header: WebhookInput refuses an empty value
+        // list precisely because it cannot be told apart from an absent header.
         $base = static fn(array $overrides): WebhookInput => new WebhookInput(
             rawBody: '{"id":"WH_EVENT_1"}',
             provider: new PaymentProvider(value: 'paypal'),
-            headers: array_merge([
-                'PayPal-Auth-Algo' => 'SHA256withRSA',
-                'PayPal-Cert-Url' => 'https://api.paypal.com/cert.pem',
-                'PayPal-Transmission-Id' => 'transmission-1',
-                'PayPal-Transmission-Sig' => 'signature-1',
-                'PayPal-Transmission-Time' => '2026-08-04T10:01:00Z',
-            ], $overrides),
+            headers: array_filter(
+                array_merge([
+                    'PayPal-Auth-Algo' => 'SHA256withRSA',
+                    'PayPal-Cert-Url' => 'https://api.paypal.com/cert.pem',
+                    'PayPal-Transmission-Id' => 'transmission-1',
+                    'PayPal-Transmission-Sig' => 'signature-1',
+                    'PayPal-Transmission-Time' => '2026-08-04T10:01:00Z',
+                ], $overrides),
+                static fn(mixed $value): bool => $value !== null,
+            ),
         );
 
         yield 'foreign provider' => [static fn(): WebhookInput => new WebhookInput(rawBody: '{"id":"WH_EVENT_1"}', provider: new PaymentProvider(value: 'stripe'), headers: [])];
-        yield 'missing auth algo' => [static fn(): WebhookInput => $base(['PayPal-Auth-Algo' => []])];
-        yield 'missing cert url' => [static fn(): WebhookInput => $base(['PayPal-Cert-Url' => []])];
-        yield 'missing transmission id' => [static fn(): WebhookInput => $base(['PayPal-Transmission-Id' => []])];
-        yield 'missing transmission sig' => [static fn(): WebhookInput => $base(['PayPal-Transmission-Sig' => []])];
-        yield 'missing transmission time' => [static fn(): WebhookInput => $base(['PayPal-Transmission-Time' => []])];
+        yield 'missing auth algo' => [static fn(): WebhookInput => $base(['PayPal-Auth-Algo' => null])];
+        yield 'missing cert url' => [static fn(): WebhookInput => $base(['PayPal-Cert-Url' => null])];
+        yield 'missing transmission id' => [static fn(): WebhookInput => $base(['PayPal-Transmission-Id' => null])];
+        yield 'missing transmission sig' => [static fn(): WebhookInput => $base(['PayPal-Transmission-Sig' => null])];
+        yield 'missing transmission time' => [static fn(): WebhookInput => $base(['PayPal-Transmission-Time' => null])];
         yield 'empty header value' => [static fn(): WebhookInput => $base(['PayPal-Transmission-Sig' => ''])];
         yield 'duplicated header value' => [static fn(): WebhookInput => $base(['PayPal-Transmission-Sig' => ['signature-1', 'signature-2']])];
         yield 'oversized header value' => [static fn(): WebhookInput => $base(['PayPal-Transmission-Sig' => str_repeat('a', 4097)])];
