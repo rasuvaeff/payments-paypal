@@ -6,17 +6,24 @@ namespace Rasuvaeff\PaymentsPayPal\Tests;
 
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7\Response;
+use Psr\Http\Message\RequestInterface;
 use Rasuvaeff\Payments\FormRequestBuilder;
+use Rasuvaeff\Payments\TransportInterface;
 use Rasuvaeff\PaymentsPayPal\PayPalAccessToken;
 use Rasuvaeff\PaymentsPayPal\PayPalCredentials;
 use Rasuvaeff\PaymentsPayPal\PayPalGatewayConfig;
 use Rasuvaeff\PaymentsPayPal\PayPalOAuthTokenProvider;
 use Rasuvaeff\PaymentsPayPal\PayPalResponseDecoder;
+use Rasuvaeff\Understudy\Arg;
+use Rasuvaeff\Understudy\Understudy;
 use Testo\Assert;
 use Testo\Codecov\Covers;
 use Testo\Data\DataProvider;
 use Testo\Expect;
 use Testo\Test;
+
+use function Rasuvaeff\Understudy\verify;
+use function Rasuvaeff\Understudy\when;
 
 #[Test]
 #[Covers(PayPalCredentials::class)]
@@ -28,29 +35,33 @@ final class PayPalConfigurationTest
     public function exchangesCredentialsForABearerTokenWithExpiry(): void
     {
         $factory = new Psr17Factory();
-        $transport = new QueueTransport(
+        $transport = $this->transportReturning(
             new Response(status: 200, body: '{"access_token":"oauth-token","expires_in":3600}'),
             new Response(status: 200, body: '{"access_token":"oauth-token","expires_in":3600}'),
         );
         $provider = new PayPalOAuthTokenProvider(credentials: new PayPalCredentials(clientId: 'client', clientSecret: 'secret'), transport: $transport, formRequestBuilder: new FormRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder(), clock: new FixedClock());
 
         $token = $provider->accessToken();
+        $authentication = $provider->authentication()->headers();
+
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 2);
+        $exchange = $sent->all()[0];
 
         Assert::same($token->token(), 'oauth-token');
         Assert::same($token->expiresAt->getTimestamp(), FixedClock::NOW + 3600);
-        Assert::same($provider->authentication()->headers(), ['Authorization' => 'Bearer oauth-token']);
-        Assert::same(count($transport->requests), 2);
-        Assert::same($transport->requests[0]->getMethod(), 'POST');
-        Assert::same((string) $transport->requests[0]->getUri(), 'https://api-m.paypal.com/v1/oauth2/token');
-        Assert::same($transport->requests[0]->getHeaderLine('Authorization'), 'Basic ' . base64_encode('client:secret'));
-        Assert::same((string) $transport->requests[0]->getBody(), 'grant_type=client_credentials');
+        Assert::same($authentication, ['Authorization' => 'Bearer oauth-token']);
+        Assert::same($exchange->getMethod(), 'POST');
+        Assert::same((string) $exchange->getUri(), 'https://api-m.paypal.com/v1/oauth2/token');
+        Assert::same($exchange->getHeaderLine('Authorization'), 'Basic ' . base64_encode('client:secret'));
+        Assert::same((string) $exchange->getBody(), 'grant_type=client_credentials');
     }
 
     #[DataProvider('invalidAccessTokenProvider')]
     public function rejectsInvalidAccessTokens(string $body): void
     {
         $factory = new Psr17Factory();
-        $provider = new PayPalOAuthTokenProvider(credentials: new PayPalCredentials(clientId: 'client', clientSecret: 'secret'), transport: new QueueTransport(new Response(status: 200, body: $body)), formRequestBuilder: new FormRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder(), clock: new FixedClock());
+        $provider = new PayPalOAuthTokenProvider(credentials: new PayPalCredentials(clientId: 'client', clientSecret: 'secret'), transport: $this->transportReturning(new Response(status: 200, body: $body)), formRequestBuilder: new FormRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder(), clock: new FixedClock());
 
         Expect::exception(\UnexpectedValueException::class)
             ->withMessage('PayPal OAuth response contains an invalid access token');
@@ -70,7 +81,7 @@ final class PayPalConfigurationTest
     public function rejectsInvalidExpiry(string $body): void
     {
         $factory = new Psr17Factory();
-        $provider = new PayPalOAuthTokenProvider(credentials: new PayPalCredentials(clientId: 'client', clientSecret: 'secret'), transport: new QueueTransport(new Response(status: 200, body: $body)), formRequestBuilder: new FormRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder(), clock: new FixedClock());
+        $provider = new PayPalOAuthTokenProvider(credentials: new PayPalCredentials(clientId: 'client', clientSecret: 'secret'), transport: $this->transportReturning(new Response(status: 200, body: $body)), formRequestBuilder: new FormRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder(), clock: new FixedClock());
 
         Expect::exception(\UnexpectedValueException::class)
             ->withMessage('PayPal OAuth response contains an invalid expiry');
@@ -88,7 +99,7 @@ final class PayPalConfigurationTest
     {
         $factory = new Psr17Factory();
         $boundary = str_repeat('a', 4096);
-        $provider = new PayPalOAuthTokenProvider(credentials: new PayPalCredentials(clientId: 'client', clientSecret: 'secret'), transport: new QueueTransport(new Response(status: 200, body: '{"access_token":"' . $boundary . '","expires_in":0}')), formRequestBuilder: new FormRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder(), clock: new FixedClock());
+        $provider = new PayPalOAuthTokenProvider(credentials: new PayPalCredentials(clientId: 'client', clientSecret: 'secret'), transport: $this->transportReturning(new Response(status: 200, body: '{"access_token":"' . $boundary . '","expires_in":0}')), formRequestBuilder: new FormRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder(), clock: new FixedClock());
 
         $token = $provider->accessToken();
 
@@ -224,4 +235,11 @@ final class PayPalConfigurationTest
         $token->__unserialize(['smuggled' => 'value']);
     }
 
+    private function transportReturning(Response ...$responses): TransportInterface
+    {
+        $transport = Understudy::for(TransportInterface::class);
+        when(fn() => $transport->send(Arg::any()))->returns(...$responses);
+
+        return $transport;
+    }
 }

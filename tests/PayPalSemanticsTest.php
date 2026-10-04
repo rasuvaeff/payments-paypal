@@ -6,6 +6,7 @@ namespace Rasuvaeff\PaymentsPayPal\Tests;
 
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7\Response;
+use Psr\Http\Message\RequestInterface;
 use Rasuvaeff\Payments\CaptureMethod;
 use Rasuvaeff\Payments\CapturePaymentRequest;
 use Rasuvaeff\Payments\CreatePaymentRequest;
@@ -16,13 +17,19 @@ use Rasuvaeff\Payments\PaymentMethodReference;
 use Rasuvaeff\Payments\PaymentReference;
 use Rasuvaeff\Payments\PaymentState;
 use Rasuvaeff\Payments\RetrievePaymentRequest;
+use Rasuvaeff\Payments\TransportInterface;
 use Rasuvaeff\PaymentsPayPal\PayPalGateway;
 use Rasuvaeff\PaymentsPayPal\PayPalResponseDecoder;
 use Rasuvaeff\PaymentsPayPal\PayPalWebhookEventRecognizer;
+use Rasuvaeff\Understudy\Arg;
+use Rasuvaeff\Understudy\Understudy;
 use Testo\Assert;
 use Testo\Codecov\Covers;
 use Testo\Expect;
 use Testo\Test;
+
+use function Rasuvaeff\Understudy\verify;
+use function Rasuvaeff\Understudy\when;
 
 #[Test]
 #[Covers(PayPalGateway::class)]
@@ -31,7 +38,8 @@ final class PayPalSemanticsTest
 {
     public function rejectsUnsupportedManualAuthorizationBeforeNetworkIo(): void
     {
-        $transport = new QueueTransport();
+        $transport = Understudy::for(TransportInterface::class);
+        Understudy::strict($transport);
         $gateway = $this->gateway(transport: $transport);
 
         Expect::exception(\InvalidArgumentException::class)
@@ -41,7 +49,8 @@ final class PayPalSemanticsTest
 
     public function rejectsPartialOrderCaptureBeforeNetworkIo(): void
     {
-        $transport = new QueueTransport();
+        $transport = Understudy::for(TransportInterface::class);
+        Understudy::strict($transport);
         $gateway = $this->gateway(transport: $transport);
 
         Expect::exception(\InvalidArgumentException::class)
@@ -55,20 +64,23 @@ final class PayPalSemanticsTest
 
     public function sendsAnEmptyBodyForFullOrderCapture(): void
     {
-        $transport = new QueueTransport(new Response(status: 200, body: Fixture::read(name: 'order-captured')));
+        $transport = $this->transportReturning(new Response(status: 200, body: Fixture::read(name: 'order-captured')));
         $gateway = $this->gateway(transport: $transport);
         $gateway->capturePayment(request: new CapturePaymentRequest(
             operationId: new OperationId(value: 'capture-full'),
             payment: new PaymentReference(provider: $gateway->provider(), id: 'ORDER_1', kind: 'order'),
         ));
 
-        Assert::same((string) $transport->requests[0]->getBody(), '{}');
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 1);
+
+        Assert::same((string) $sent->last()->getBody(), '{}');
     }
 
     public function mapsApprovedOrderToRequiresCapture(): void
     {
         $response = new Response(status: 200, body: '{"id":"ORDER_1","status":"APPROVED","purchase_units":[{"amount":{"currency_code":"USD","value":"25.99"}}],"create_time":"2026-08-04T10:00:00Z","update_time":"2026-08-04T10:01:00Z"}');
-        $gateway = $this->gateway(transport: new QueueTransport($response));
+        $gateway = $this->gateway(transport: $this->transportReturning($response));
         $attempt = $gateway->retrievePayment(request: new RetrievePaymentRequest(
             operationId: new OperationId(value: 'retrieve-approved'),
             payment: new PaymentReference(provider: $gateway->provider(), id: 'ORDER_1', kind: 'order'),
@@ -84,7 +96,7 @@ final class PayPalSemanticsTest
         ));
     }
 
-    private function gateway(QueueTransport $transport): PayPalGateway
+    private function gateway(TransportInterface $transport): PayPalGateway
     {
         $factory = new Psr17Factory();
 
@@ -95,6 +107,14 @@ final class PayPalSemanticsTest
             responseDecoder: new PayPalResponseDecoder(),
             clock: new FixedClock(),
         );
+    }
+
+    private function transportReturning(Response ...$responses): TransportInterface
+    {
+        $transport = Understudy::for(TransportInterface::class);
+        when(fn() => $transport->send(Arg::any()))->returns(...$responses);
+
+        return $transport;
     }
 
     private function createRequest(CaptureMethod $captureMethod): CreatePaymentRequest

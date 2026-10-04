@@ -6,6 +6,8 @@ namespace Rasuvaeff\PaymentsPayPal\Tests;
 
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7\Response;
+use Psr\Http\Client\ClientInterface;
+use Psr\Http\Message\RequestInterface;
 use Rasuvaeff\Payments\ObservedPaymentEvent;
 use Rasuvaeff\Payments\PaymentProvider;
 use Rasuvaeff\Payments\ProcessedWebhook;
@@ -15,9 +17,14 @@ use Rasuvaeff\Payments\WebhookEventQueueInterface;
 use Rasuvaeff\Payments\WebhookEventStoreInterface;
 use Rasuvaeff\Payments\WebhookInput;
 use Rasuvaeff\PaymentsPayPal\PayPalWebhookProcessorFactory;
+use Rasuvaeff\Understudy\Arg;
+use Rasuvaeff\Understudy\Understudy;
 use Testo\Assert;
 use Testo\Codecov\Covers;
 use Testo\Test;
+
+use function Rasuvaeff\Understudy\verify;
+use function Rasuvaeff\Understudy\when;
 
 #[Test]
 #[Covers(PayPalWebhookProcessorFactory::class)]
@@ -26,7 +33,8 @@ final class PayPalWebhookProcessorFactoryTest
     public function assemblesAWorkingWebhookPipeline(): void
     {
         $factory = new Psr17Factory();
-        $client = new QueueHttpClient(new Response(status: 200, body: '{"verification_status":"SUCCESS"}'));
+        $client = Understudy::for(ClientInterface::class);
+        when(fn() => $client->sendRequest(Arg::any()))->returns(new Response(status: 200, body: '{"verification_status":"SUCCESS"}'));
         $eventStore = new InMemoryEventStore();
         $queue = new RecordingQueue();
         $processor = PayPalWebhookProcessorFactory::create(
@@ -40,19 +48,22 @@ final class PayPalWebhookProcessorFactoryTest
         );
 
         $result = $processor->process(input: $this->input());
-        $sent = $client->requests[0];
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $client->sendRequest($sent->capture()), times: 1);
+        $request = $sent->last();
 
         Assert::instanceOf($result, ProcessedWebhook::class);
         Assert::same($result->event->providerEventId, 'WH_EVENT_1');
         Assert::same($queue->accepted?->providerEventId, 'WH_EVENT_1');
-        Assert::same((string) $sent->getUri(), 'https://api-m.paypal.com/v1/notifications/verify-webhook-signature');
-        Assert::same($sent->getHeaderLine('Authorization'), 'Bearer test-access-token');
+        Assert::same((string) $request->getUri(), 'https://api-m.paypal.com/v1/notifications/verify-webhook-signature');
+        Assert::same($request->getHeaderLine('Authorization'), 'Bearer test-access-token');
     }
 
     public function honorsThePassedConfiguration(): void
     {
         $factory = new Psr17Factory();
-        $client = new QueueHttpClient(new Response(status: 200, body: '{"verification_status":"SUCCESS"}'));
+        $client = Understudy::for(ClientInterface::class);
+        when(fn() => $client->sendRequest(Arg::any()))->returns(new Response(status: 200, body: '{"verification_status":"SUCCESS"}'));
         $processor = PayPalWebhookProcessorFactory::create(
             webhookId: 'WH_ID_1',
             accessTokenProvider: new FixedTokenProvider(),
@@ -66,7 +77,10 @@ final class PayPalWebhookProcessorFactoryTest
 
         $processor->process(input: $this->input());
 
-        Assert::same((string) $client->requests[0]->getUri(), 'https://api-m.sandbox.paypal.com/v1/notifications/verify-webhook-signature');
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $client->sendRequest($sent->capture()), times: 1);
+
+        Assert::same((string) $sent->last()->getUri(), 'https://api-m.sandbox.paypal.com/v1/notifications/verify-webhook-signature');
     }
 
     private function input(): WebhookInput

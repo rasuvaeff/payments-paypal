@@ -7,15 +7,21 @@ namespace Rasuvaeff\PaymentsPayPal\Tests;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7\Response;
 use Rasuvaeff\Payments\FormRequestBuilder;
+use Rasuvaeff\Payments\TransportInterface;
 use Rasuvaeff\PaymentsPayPal\PayPalCredentials;
 use Rasuvaeff\PaymentsPayPal\PayPalOAuthTokenProvider;
 use Rasuvaeff\PaymentsPayPal\PayPalPsr16TokenProvider;
 use Rasuvaeff\PaymentsPayPal\PayPalResponseDecoder;
+use Rasuvaeff\Understudy\Arg;
+use Rasuvaeff\Understudy\Understudy;
 use Testo\Assert;
 use Testo\Codecov\Covers;
 use Testo\Data\DataProvider;
 use Testo\Expect;
 use Testo\Test;
+
+use function Rasuvaeff\Understudy\verify;
+use function Rasuvaeff\Understudy\when;
 
 #[Test]
 #[Covers(PayPalPsr16TokenProvider::class)]
@@ -29,18 +35,17 @@ final class PayPalPsr16TokenProviderTest
     {
         $clock = new MutableClock(timestamp: FixedClock::NOW);
         $cache = new ArrayCache();
-        $transport = new QueueTransport(
+        $transport = $this->transportReturning(
             new Response(status: 200, body: '{"access_token":"token-1","expires_in":3600}'),
         );
 
         $first = $this->provider(cache: $cache, transport: $transport, clock: $clock);
         Assert::same($first->authentication()->headers(), ['Authorization' => 'Bearer token-1']);
-        Assert::same(count($transport->requests), 1);
 
         // A brand new provider object stands in for the next request's container.
         $second = $this->provider(cache: $cache, transport: $transport, clock: $clock);
         Assert::same($second->authentication()->headers(), ['Authorization' => 'Bearer token-1']);
-        Assert::same(count($transport->requests), 1);
+        verify(fn() => $transport->send(Arg::any()), times: 1);
         Assert::same($cache->writes, 1);
     }
 
@@ -52,7 +57,7 @@ final class PayPalPsr16TokenProviderTest
     public function storesTheTokenWithATtlThatSubtractsTheSafetyMargin(): void
     {
         $cache = new ArrayCache();
-        $transport = new QueueTransport(
+        $transport = $this->transportReturning(
             new Response(status: 200, body: '{"access_token":"token-1","expires_in":3600}'),
         );
 
@@ -65,7 +70,7 @@ final class PayPalPsr16TokenProviderTest
     public function honoursACustomCacheKey(): void
     {
         $cache = new ArrayCache();
-        $transport = new QueueTransport(
+        $transport = $this->transportReturning(
             new Response(status: 200, body: '{"access_token":"token-1","expires_in":3600}'),
         );
 
@@ -82,7 +87,7 @@ final class PayPalPsr16TokenProviderTest
     public function doesNotStoreATokenThatIsAlreadyInsideItsMargin(): void
     {
         $cache = new ArrayCache();
-        $transport = new QueueTransport(
+        $transport = $this->transportReturning(
             new Response(status: 200, body: '{"access_token":"token-1","expires_in":60}'),
             new Response(status: 200, body: '{"access_token":"token-2","expires_in":60}'),
         );
@@ -91,35 +96,35 @@ final class PayPalPsr16TokenProviderTest
         Assert::same($provider->authentication()->headers(), ['Authorization' => 'Bearer token-1']);
         Assert::same($cache->writes, 0);
         Assert::same($provider->authentication()->headers(), ['Authorization' => 'Bearer token-2']);
-        Assert::same(count($transport->requests), 2);
+        verify(fn() => $transport->send(Arg::any()), times: 2);
     }
 
     public function refetchesWhenTheCacheHoldsSomethingUnusable(): void
     {
         $cache = new ArrayCache();
         $cache->values[PayPalPsr16TokenProvider::DEFAULT_CACHE_KEY] = '';
-        $transport = new QueueTransport(
+        $transport = $this->transportReturning(
             new Response(status: 200, body: '{"access_token":"token-1","expires_in":3600}'),
         );
 
         $headers = $this->provider(cache: $cache, transport: $transport)->authentication()->headers();
 
         Assert::same($headers, ['Authorization' => 'Bearer token-1']);
-        Assert::same(count($transport->requests), 1);
+        verify(fn() => $transport->send(Arg::any()), times: 1);
     }
 
     public function refetchesWhenTheCacheHoldsANonString(): void
     {
         $cache = new ArrayCache();
         $cache->values[PayPalPsr16TokenProvider::DEFAULT_CACHE_KEY] = 42;
-        $transport = new QueueTransport(
+        $transport = $this->transportReturning(
             new Response(status: 200, body: '{"access_token":"token-1","expires_in":3600}'),
         );
 
         $headers = $this->provider(cache: $cache, transport: $transport)->authentication()->headers();
 
         Assert::same($headers, ['Authorization' => 'Bearer token-1']);
-        Assert::same(count($transport->requests), 1);
+        verify(fn() => $transport->send(Arg::any()), times: 1);
     }
 
     /**
@@ -129,7 +134,7 @@ final class PayPalPsr16TokenProviderTest
     public function acceptsAZeroSafetyMargin(): void
     {
         $cache = new ArrayCache();
-        $transport = new QueueTransport(
+        $transport = $this->transportReturning(
             new Response(status: 200, body: '{"access_token":"token-1","expires_in":3600}'),
         );
 
@@ -142,7 +147,7 @@ final class PayPalPsr16TokenProviderTest
     {
         Expect::exception(\InvalidArgumentException::class)
             ->withMessage('PayPal token cache safety margin cannot be negative');
-        $this->provider(cache: new ArrayCache(), transport: new QueueTransport(), safetyMarginSeconds: -1);
+        $this->provider(cache: new ArrayCache(), transport: Understudy::for(TransportInterface::class), safetyMarginSeconds: -1);
     }
 
     #[DataProvider('invalidCacheKeyProvider')]
@@ -150,7 +155,7 @@ final class PayPalPsr16TokenProviderTest
     {
         Expect::exception(\InvalidArgumentException::class)
             ->withMessage('PayPal token cache key must be a PSR-16 key of at most 64 characters');
-        $this->provider(cache: new ArrayCache(), transport: new QueueTransport(), cacheKey: $key);
+        $this->provider(cache: new ArrayCache(), transport: Understudy::for(TransportInterface::class), cacheKey: $key);
     }
 
     /** @return iterable<string, array{string}> */
@@ -170,7 +175,7 @@ final class PayPalPsr16TokenProviderTest
     {
         $cache = new ArrayCache();
         $key = str_repeat('k', 64);
-        $transport = new QueueTransport(
+        $transport = $this->transportReturning(
             new Response(status: 200, body: '{"access_token":"token-1","expires_in":3600}'),
         );
 
@@ -181,7 +186,7 @@ final class PayPalPsr16TokenProviderTest
 
     private function provider(
         ArrayCache $cache,
-        QueueTransport $transport,
+        TransportInterface $transport,
         ?MutableClock $clock = null,
         string $cacheKey = PayPalPsr16TokenProvider::DEFAULT_CACHE_KEY,
         int $safetyMarginSeconds = 60,
@@ -202,5 +207,13 @@ final class PayPalPsr16TokenProviderTest
             cacheKey: $cacheKey,
             safetyMarginSeconds: $safetyMarginSeconds,
         );
+    }
+
+    private function transportReturning(Response ...$responses): TransportInterface
+    {
+        $transport = Understudy::for(TransportInterface::class);
+        when(fn() => $transport->send(Arg::any()))->returns(...$responses);
+
+        return $transport;
     }
 }

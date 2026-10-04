@@ -6,11 +6,13 @@ namespace Rasuvaeff\PaymentsPayPal\Tests;
 
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7\Response;
+use Psr\Http\Message\RequestInterface;
 use Rasuvaeff\Payments\InvalidWebhook;
 use Rasuvaeff\Payments\JsonRequestBuilder;
 use Rasuvaeff\Payments\PaymentProvider;
 use Rasuvaeff\Payments\PaymentState;
 use Rasuvaeff\Payments\ProviderEventType;
+use Rasuvaeff\Payments\TransportInterface;
 use Rasuvaeff\Payments\ValidWebhook;
 use Rasuvaeff\Payments\WebhookInput;
 use Rasuvaeff\PaymentsPayPal\PayPalApiWebhookVerifier;
@@ -20,11 +22,16 @@ use Rasuvaeff\PaymentsPayPal\PayPalWebhookEventTypeExtractor;
 use Rasuvaeff\PaymentsPayPal\PayPalWebhookPayloadMapper;
 use Rasuvaeff\PaymentsPayPal\PayPalWebhookValidator;
 use Rasuvaeff\PaymentsPayPal\PayPalWebhookVerifierInterface;
+use Rasuvaeff\Understudy\Arg;
+use Rasuvaeff\Understudy\Understudy;
 use Testo\Assert;
 use Testo\Codecov\Covers;
 use Testo\Data\DataProvider;
 use Testo\Expect;
 use Testo\Test;
+
+use function Rasuvaeff\Understudy\verify;
+use function Rasuvaeff\Understudy\when;
 
 #[Test]
 #[Covers(PayPalApiWebhookVerifier::class)]
@@ -57,11 +64,14 @@ final class PayPalWebhookTest
     public function networkVerifierSendsTheOfficialVerificationShape(): void
     {
         $factory = new Psr17Factory();
-        $transport = new QueueTransport(new Response(status: 200, body: '{"verification_status":"SUCCESS"}'));
+        $transport = $this->successTransport();
         $verifier = new PayPalApiWebhookVerifier(webhookId: 'WH_ID_1', accessTokenProvider: new FixedTokenProvider(), transport: $transport, requestBuilder: new JsonRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder());
         Assert::true($verifier->verify(input: $this->input()));
 
-        $request = $transport->requests[0];
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 1);
+        $request = $sent->last();
+
         Assert::same($request->getMethod(), 'POST');
         Assert::same((string) $request->getUri(), 'https://api-m.paypal.com/v1/notifications/verify-webhook-signature');
         Assert::same($request->getHeaderLine('Authorization'), 'Bearer test-access-token');
@@ -90,7 +100,7 @@ final class PayPalWebhookTest
     public function forwardsTheReceivedBytesWithoutReserializing(): void
     {
         $factory = new Psr17Factory();
-        $transport = new QueueTransport(new Response(status: 200, body: '{"verification_status":"SUCCESS"}'));
+        $transport = $this->successTransport();
         $raw = '{"id":"WH_EVENT_1","note":"Café","custom":{},"rate":1.50,"event_type":"PAYMENT.CAPTURE.COMPLETED"}';
         $verifier = new PayPalApiWebhookVerifier(
             webhookId: 'WH_ID_1',
@@ -102,15 +112,18 @@ final class PayPalWebhookTest
 
         Assert::true($verifier->verify(input: $this->input(body: $raw)));
 
-        $sent = (string) $transport->requests[0]->getBody();
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 1);
+        $request = $sent->last();
+        $sentBytes = (string) $request->getBody();
 
-        Assert::string($sent)->contains('"webhook_event":' . $raw);
-        Assert::string($sent)->contains('"note":"Café"');
-        Assert::string($sent)->contains('"custom":{}');
-        Assert::string($sent)->contains('"rate":1.50');
-        Assert::false(str_contains($sent, 'Caf\\u00e9'));
-        Assert::false(str_contains($sent, '"custom":[]'));
-        Assert::same(json_decode($sent, associative: true)['webhook_event']['id'] ?? null, 'WH_EVENT_1');
+        Assert::string($sentBytes)->contains('"webhook_event":' . $raw);
+        Assert::string($sentBytes)->contains('"note":"Café"');
+        Assert::string($sentBytes)->contains('"custom":{}');
+        Assert::string($sentBytes)->contains('"rate":1.50');
+        Assert::false(str_contains($sentBytes, 'Caf\\u00e9'));
+        Assert::false(str_contains($sentBytes, '"custom":[]'));
+        Assert::same(json_decode($sentBytes, associative: true)['webhook_event']['id'] ?? null, 'WH_EVENT_1');
     }
 
     public function networkVerifierAcceptsOnlySuccessfulVerification(): void
@@ -118,7 +131,7 @@ final class PayPalWebhookTest
         $verifier = fn(string $body) => new PayPalApiWebhookVerifier(
             webhookId: 'WH_ID_1',
             accessTokenProvider: new FixedTokenProvider(),
-            transport: new QueueTransport(new Response(status: 200, body: $body)),
+            transport: $this->transportReturning(new Response(status: 200, body: $body)),
             requestBuilder: new JsonRequestBuilder(requestFactory: new Psr17Factory(), streamFactory: new Psr17Factory()),
             responseDecoder: new PayPalResponseDecoder(),
         );
@@ -131,15 +144,18 @@ final class PayPalWebhookTest
     public function networkVerifierRejectsMalformedTransmissions(callable $input): void
     {
         $factory = new Psr17Factory();
+        $transport = Understudy::for(TransportInterface::class);
         $verifier = new PayPalApiWebhookVerifier(
             webhookId: 'WH_ID_1',
             accessTokenProvider: new FixedTokenProvider(),
-            transport: new QueueTransport(),
+            transport: $transport,
             requestBuilder: new JsonRequestBuilder(requestFactory: $factory, streamFactory: $factory),
             responseDecoder: new PayPalResponseDecoder(),
         );
 
         Assert::false($verifier->verify(input: $input()));
+        // The transmission is rejected before any network round trip.
+        Understudy::unused($transport);
     }
 
     public static function verifierRejectionProvider(): iterable
@@ -177,17 +193,17 @@ final class PayPalWebhookTest
     public function networkVerifierContinuesOnlyForPayPalTransmissions(): void
     {
         $factory = new Psr17Factory();
-        $transport = new QueueTransport(new Response(status: 200, body: '{"verification_status":"SUCCESS"}'));
+        $transport = $this->successTransport();
         $verifier = new PayPalApiWebhookVerifier(webhookId: 'WH_ID_1', accessTokenProvider: new FixedTokenProvider(), transport: $transport, requestBuilder: new JsonRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder());
 
         Assert::false($verifier->verify(input: new WebhookInput(rawBody: '{"id":"WH_EVENT_1"}', provider: new PaymentProvider(value: 'stripe'), headers: $this->input()->headers())));
-        Assert::same(count($transport->requests), 0);
+        Understudy::unused($transport);
     }
 
     public function networkVerifierAcceptsBoundaryHeaderAndBodySizes(): void
     {
         $factory = new Psr17Factory();
-        $transport = new QueueTransport(new Response(status: 200, body: '{"verification_status":"SUCCESS"}'));
+        $transport = $this->successTransport();
         $verifier = new PayPalApiWebhookVerifier(webhookId: str_repeat('w', 255), accessTokenProvider: new FixedTokenProvider(), transport: $transport, requestBuilder: new JsonRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder());
 
         $input = new WebhookInput(rawBody: '{"id":"WH_EVENT_1"}', provider: new PaymentProvider(value: 'paypal'), headers: [
@@ -207,7 +223,7 @@ final class PayPalWebhookTest
         $verifier = new PayPalApiWebhookVerifier(
             webhookId: 'WH_ID_1',
             accessTokenProvider: new FixedTokenProvider(),
-            transport: new QueueTransport(new Response(status: 200, body: '{"verification_status":"SUCCESS"}')),
+            transport: $this->successTransport(),
             requestBuilder: new JsonRequestBuilder(requestFactory: $factory, streamFactory: $factory),
             responseDecoder: new PayPalResponseDecoder(),
         );
@@ -228,7 +244,7 @@ final class PayPalWebhookTest
         new PayPalApiWebhookVerifier(
             webhookId: $webhookId,
             accessTokenProvider: new FixedTokenProvider(),
-            transport: new QueueTransport(),
+            transport: Understudy::for(TransportInterface::class),
             requestBuilder: new JsonRequestBuilder(requestFactory: new Psr17Factory(), streamFactory: new Psr17Factory()),
             responseDecoder: new PayPalResponseDecoder(),
         );
@@ -402,6 +418,19 @@ final class PayPalWebhookTest
         });
         Assert::instanceOf($validator->validate(input: $this->input()), InvalidWebhook::class);
         Assert::null((new PayPalWebhookEventRecognizer())->recognize(providerEventType: 'CUSTOM.EVENT'));
+    }
+
+    private function successTransport(): TransportInterface
+    {
+        return $this->transportReturning(new Response(status: 200, body: '{"verification_status":"SUCCESS"}'));
+    }
+
+    private function transportReturning(Response ...$responses): TransportInterface
+    {
+        $transport = Understudy::for(TransportInterface::class);
+        when(fn() => $transport->send(Arg::any()))->returns(...$responses);
+
+        return $transport;
     }
 
     private function input(?string $body = null): WebhookInput

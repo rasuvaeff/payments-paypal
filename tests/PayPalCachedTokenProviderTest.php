@@ -7,14 +7,20 @@ namespace Rasuvaeff\PaymentsPayPal\Tests;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7\Response;
 use Rasuvaeff\Payments\FormRequestBuilder;
+use Rasuvaeff\Payments\TransportInterface;
 use Rasuvaeff\PaymentsPayPal\PayPalCachedTokenProvider;
 use Rasuvaeff\PaymentsPayPal\PayPalCredentials;
 use Rasuvaeff\PaymentsPayPal\PayPalOAuthTokenProvider;
 use Rasuvaeff\PaymentsPayPal\PayPalResponseDecoder;
+use Rasuvaeff\Understudy\Arg;
+use Rasuvaeff\Understudy\Understudy;
 use Testo\Assert;
 use Testo\Codecov\Covers;
 use Testo\Expect;
 use Testo\Test;
+
+use function Rasuvaeff\Understudy\verify;
+use function Rasuvaeff\Understudy\when;
 
 #[Test]
 #[Covers(PayPalCachedTokenProvider::class)]
@@ -23,7 +29,7 @@ final class PayPalCachedTokenProviderTest
     public function reusesTheTokenUntilTheSafetyMargin(): void
     {
         $clock = new MutableClock(timestamp: FixedClock::NOW);
-        $transport = new QueueTransport(
+        $transport = $this->transportReturning(
             new Response(status: 200, body: '{"access_token":"token-1","expires_in":3600}'),
             new Response(status: 200, body: '{"access_token":"token-2","expires_in":3600}'),
         );
@@ -35,21 +41,19 @@ final class PayPalCachedTokenProviderTest
 
         Assert::same($cache->authentication()->headers(), ['Authorization' => 'Bearer token-1']);
         Assert::same($cache->authentication()->headers(), ['Authorization' => 'Bearer token-1']);
-        Assert::same(count($transport->requests), 1);
 
         $clock->advanceTo(timestamp: FixedClock::NOW + 3539);
         Assert::same($cache->authentication()->headers(), ['Authorization' => 'Bearer token-1']);
-        Assert::same(count($transport->requests), 1);
 
         $clock->advanceTo(timestamp: FixedClock::NOW + 3540);
         Assert::same($cache->authentication()->headers(), ['Authorization' => 'Bearer token-2']);
-        Assert::same(count($transport->requests), 2);
+        verify(fn() => $transport->send(Arg::any()), times: 2);
     }
 
     public function exchangesOncePerFreshTokenWithZeroMargin(): void
     {
         $clock = new MutableClock(timestamp: FixedClock::NOW);
-        $transport = new QueueTransport(
+        $transport = $this->transportReturning(
             new Response(status: 200, body: '{"access_token":"token-1","expires_in":60}'),
             new Response(status: 200, body: '{"access_token":"token-2","expires_in":60}'),
         );
@@ -63,11 +67,10 @@ final class PayPalCachedTokenProviderTest
 
         $clock->advanceTo(timestamp: FixedClock::NOW + 59);
         Assert::same($cache->authentication()->headers(), ['Authorization' => 'Bearer token-1']);
-        Assert::same(count($transport->requests), 1);
 
         $clock->advanceTo(timestamp: FixedClock::NOW + 60);
         Assert::same($cache->authentication()->headers(), ['Authorization' => 'Bearer token-2']);
-        Assert::same(count($transport->requests), 2);
+        verify(fn() => $transport->send(Arg::any()), times: 2);
     }
 
     public function rejectsANegativeSafetyMargin(): void
@@ -75,13 +78,13 @@ final class PayPalCachedTokenProviderTest
         Expect::exception(\InvalidArgumentException::class)
             ->withMessage('PayPal token cache safety margin cannot be negative');
         new PayPalCachedTokenProvider(
-            provider: $this->provider(transport: new QueueTransport(), clock: new FixedClock()),
+            provider: $this->provider(transport: Understudy::for(TransportInterface::class), clock: new FixedClock()),
             clock: new FixedClock(),
             safetyMarginSeconds: -1,
         );
     }
 
-    private function provider(QueueTransport $transport, \Psr\Clock\ClockInterface $clock): PayPalOAuthTokenProvider
+    private function provider(TransportInterface $transport, \Psr\Clock\ClockInterface $clock): PayPalOAuthTokenProvider
     {
         $factory = new Psr17Factory();
 
@@ -92,5 +95,13 @@ final class PayPalCachedTokenProviderTest
             responseDecoder: new PayPalResponseDecoder(),
             clock: $clock,
         );
+    }
+
+    private function transportReturning(Response ...$responses): TransportInterface
+    {
+        $transport = Understudy::for(TransportInterface::class);
+        when(fn() => $transport->send(Arg::any()))->returns(...$responses);
+
+        return $transport;
     }
 }
