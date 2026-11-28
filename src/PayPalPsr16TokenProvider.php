@@ -61,10 +61,9 @@ final readonly class PayPalPsr16TokenProvider implements PayPalAccessTokenProvid
     #[\Override]
     public function authentication(): AuthContext
     {
-        /** @var mixed $cached */
-        $cached = $this->cache->get($this->cacheKey);
+        $cached = $this->nonEmptyString(value: $this->cache->get($this->cacheKey));
 
-        if (is_string($cached) && $cached !== '') {
+        if ($cached !== null) {
             return AuthContext::bearer(token: $cached);
         }
 
@@ -76,5 +75,17 @@ final readonly class PayPalPsr16TokenProvider implements PayPalAccessTokenProvid
         }
 
         return $token->authentication();
+    }
+
+    /**
+     * A PSR-16 pool hands back whatever was stored under the key — another
+     * writer, a serializer or a cache flush can leave anything there — so a
+     * hit counts only when it is a non-empty string.
+     *
+     * @return non-empty-string|null
+     */
+    private function nonEmptyString(mixed $value): ?string
+    {
+        return is_string($value) && $value !== '' ? $value : null;
     }
 }

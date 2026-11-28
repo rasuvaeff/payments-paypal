@@ -15,6 +15,7 @@ use Rasuvaeff\Payments\RefundFailedException;
 use Rasuvaeff\Payments\ResponseDecoderInterface;
 use Rasuvaeff\Payments\ServerException;
 use Rasuvaeff\Payments\UnauthorizedException;
+use Rasuvaeff\PaymentsPayPal\Internal\PayPalPayload;
 
 /**
  * Decodes PayPal's `name/message/debug_id/details` error envelope.
@@ -23,6 +24,25 @@ use Rasuvaeff\Payments\UnauthorizedException;
  */
 final readonly class PayPalResponseDecoder implements ResponseDecoderInterface
 {
+    /**
+     * Refund refusals of the Payments v2 refund operation
+     * (paypal-rest-api-specifications, payments_payment_v2.json). An explicit
+     * list instead of "contains REFUND": a capture refused with
+     * CAPTURE_FULLY_REFUNDED is not a refund failure of the capture call, and
+     * a substring rule would also catch any future code that mentions refunds.
+     */
+    private const array REFUND_ISSUES = [
+        'CAPTURE_FULLY_REFUNDED',
+        'MAX_NUMBER_OF_REFUNDS_EXCEEDED',
+        'PARTIAL_REFUND_NOT_ALLOWED',
+        'PENDING_CAPTURE',
+        'REFUND_AMOUNT_EXCEEDED',
+        'REFUND_CAPTURE_CURRENCY_MISMATCH',
+        'REFUND_FAILED_INSUFFICIENT_FUNDS',
+        'REFUND_NOT_ALLOWED',
+        'REFUND_NOT_PERMITTED_DUE_TO_CHARGEBACK',
+        'REFUND_TIME_LIMIT_EXCEEDED',
+    ];
     private const int HTTP_SUCCESS_MINIMUM = 200;
     private const int HTTP_SUCCESS_MAXIMUM = 299;
 
@@ -53,7 +73,7 @@ final readonly class PayPalResponseDecoder implements ResponseDecoderInterface
             throw new MalformedResponseException('PayPal response must be a JSON object');
         }
 
-        return get_object_vars($decoded);
+        return PayPalPayload::fields(object: $decoded);
     }
 
     /** @param array<string, mixed> $payload */
@@ -90,7 +110,7 @@ final readonly class PayPalResponseDecoder implements ResponseDecoderInterface
             $status === 429 => RateLimitedException::class,
             $status >= 500 => ServerException::class,
             $issue !== null && in_array($issue, ['INSTRUMENT_DECLINED', 'PAYER_CANNOT_PAY', 'PAYMENT_DENIED', 'TRANSACTION_REFUSED'], strict: true) => ProviderDeclinedException::class,
-            $code !== null && str_contains($code, 'REFUND') => RefundFailedException::class,
+            $code !== null && in_array($code, self::REFUND_ISSUES, strict: true) => RefundFailedException::class,
             default => PaymentException::class,
         };
 
@@ -118,7 +138,7 @@ final readonly class PayPalResponseDecoder implements ResponseDecoderInterface
             if (!$detail instanceof \stdClass) {
                 continue;
             }
-            $values = get_object_vars($detail);
+            $values = PayPalPayload::fields(object: $detail);
 
             return [
                 $this->optionalString(payload: $values, key: 'issue'),

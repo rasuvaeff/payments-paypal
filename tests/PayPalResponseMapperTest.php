@@ -1,0 +1,166 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Rasuvaeff\PaymentsPayPal\Tests;
+
+use Rasuvaeff\Payments\MalformedResponseException;
+use Rasuvaeff\Payments\Money;
+use Rasuvaeff\Payments\OperationId;
+use Rasuvaeff\Payments\PaymentState;
+use Rasuvaeff\Payments\ProviderRequestInfo;
+use Rasuvaeff\PaymentsPayPal\Internal\PayPalResponseMapper;
+use Rasuvaeff\PaymentsPayPal\Tests\Support\PayPalGenerators;
+use Rasuvaeff\PropertyTesting\Classify;
+use Rasuvaeff\PropertyTesting\Property;
+use Testo\Assert;
+use Testo\Codecov\Covers;
+use Testo\Expect;
+use Testo\Test;
+
+#[Test]
+#[Covers(PayPalResponseMapper::class)]
+final class PayPalResponseMapperTest
+{
+    private const array SUCCEEDED = ['COMPLETED', 'PARTIALLY_REFUNDED', 'REFUNDED'];
+    private const array FAILED = ['DECLINED', 'DENIED', 'FAILED'];
+
+    /**
+     * Adapter property: a capture's state is the documented table's, and a
+     * capture that is pending, declined, failed or unknown is never
+     * `Succeeded`. What it has taken is its amount once it completed and zero
+     * otherwise.
+     */
+    #[Property(runs: 300, generators: [PayPalGenerators::class, 'captureStatus'])]
+    public function mapsEveryCaptureStatusPerTheTable(string $status): void
+    {
+        $expected = match (true) {
+            in_array($status, self::SUCCEEDED, strict: true) => PaymentState::Succeeded,
+            in_array($status, self::FAILED, strict: true) => PaymentState::Failed,
+            $status === 'PENDING' => PaymentState::Processing,
+            default => null,
+        };
+        Classify::cover($expected === PaymentState::Succeeded, 'succeeded', 10.0);
+        Classify::cover($expected === PaymentState::Failed, 'failed', 10.0);
+        Classify::cover($status === 'PENDING', 'pending', 5.0);
+        Classify::cover($expected === null, 'undocumented', 5.0);
+
+        $attempt = (new PayPalResponseMapper())->captureAttempt(
+            payload: $this->capture(status: $status),
+            operationId: new OperationId(value: 'op_property'),
+            requestInfo: $this->requestInfo(),
+        );
+
+        Assert::same($attempt->state, $expected ?? PaymentState::Pending);
+        Assert::same($attempt->rawStatus, $status);
+        Assert::same($attempt->failure instanceof \Rasuvaeff\Payments\PaymentFailure, $expected === PaymentState::Failed);
+        Assert::true($attempt->capturedAmount?->equals(new Money(
+            minorUnits: $expected === PaymentState::Succeeded ? 2599 : 0,
+            currency: 'USD',
+        )) ?? false);
+    }
+
+    /**
+     * A completed order takes its capture's state; without a visible capture
+     * it is `Processing`, never `Succeeded` (review P-A1). Any other order
+     * status follows the order table and has captured nothing.
+     */
+    #[Property(runs: 300, generators: [PayPalGenerators::class, 'orderWithCapture'])]
+    public function mapsAnOrderByItsCaptureOnceCompleted(string $orderStatus, ?string $captureStatus): void
+    {
+        $completed = $orderStatus === 'COMPLETED';
+        Classify::cover($completed && $captureStatus !== null, 'completed with capture', 3.0);
+        Classify::cover($completed && $captureStatus === null, 'completed without capture', 1.0);
+        Classify::cover(!$completed, 'not completed', 30.0);
+
+        $unit = ['amount' => (object) ['currency_code' => 'USD', 'value' => '25.99']];
+
+        if ($completed && $captureStatus !== null) {
+            $unit['payments'] = (object) ['captures' => [(object) $this->capture(status: $captureStatus)]];
+        }
+
+        $attempt = (new PayPalResponseMapper())->orderAttempt(
+            payload: [
+                'id' => 'ORDER_1',
+                'status' => $orderStatus,
+                'purchase_units' => [(object) $unit],
+                'create_time' => '2026-08-04T10:00:00Z',
+            ],
+            operationId: new OperationId(value: 'op_property'),
+            requestInfo: $this->requestInfo(),
+        );
+
+        Assert::same($attempt->state, PayPalResponseMapper::orderState(status: $orderStatus, captureStatus: $completed ? $captureStatus : null));
+
+        if ($completed) {
+            Assert::same($attempt->state === PaymentState::Succeeded, in_array($captureStatus, self::SUCCEEDED, strict: true));
+            Assert::same(!$attempt->capturedAmount instanceof \Rasuvaeff\Payments\Money, $captureStatus === null);
+        } else {
+            Assert::true($attempt->capturedAmount?->equals(new Money(minorUnits: 0, currency: 'USD')) ?? false);
+        }
+    }
+
+    /** @return iterable<string, array{string, ?string}> */
+    public static function mapsAnOrderByItsCaptureOnceCompletedExamples(): iterable
+    {
+        yield 'completed, capture pending (eCheck)' => ['COMPLETED', 'PENDING'];
+        yield 'completed, capture declined' => ['COMPLETED', 'DECLINED'];
+        yield 'completed, no capture shown' => ['COMPLETED', null];
+        yield 'approved' => ['APPROVED', null];
+    }
+
+    public function wrapsAValueObjectRefusalAsMalformed(): void
+    {
+        Expect::exception(MalformedResponseException::class)
+            ->withMessage('PayPal response contains a value the payment contract rejects: Redirect URL must be an absolute HTTPS URL');
+        (new PayPalResponseMapper())->orderAttempt(
+            payload: [
+                'id' => 'ORDER_1',
+                'status' => 'CREATED',
+                'purchase_units' => [(object) ['amount' => (object) ['currency_code' => 'USD', 'value' => '1.00']]],
+                'create_time' => '2026-08-04T10:00:00Z',
+                'links' => [(object) ['rel' => 'approve', 'href' => 'http://insecure.test/approve']],
+            ],
+            operationId: new OperationId(value: 'op_vo'),
+            requestInfo: $this->requestInfo(),
+        );
+    }
+
+    /**
+     * Orders created with payment_source answer `payer-action` instead of
+     * `approve` (review P-C6).
+     */
+    public function followsThePayerActionLink(): void
+    {
+        $attempt = (new PayPalResponseMapper())->orderAttempt(
+            payload: [
+                'id' => 'ORDER_1',
+                'status' => 'PAYER_ACTION_REQUIRED',
+                'purchase_units' => [(object) ['amount' => (object) ['currency_code' => 'USD', 'value' => '1.00']]],
+                'create_time' => '2026-08-04T10:00:00Z',
+                'links' => [(object) ['rel' => 'payer-action', 'href' => 'https://www.paypal.com/checkoutnow?token=ORDER_1']],
+            ],
+            operationId: new OperationId(value: 'op_payer_action'),
+            requestInfo: $this->requestInfo(),
+        );
+
+        Assert::same($attempt->state, PaymentState::RequiresAction);
+        Assert::same($attempt->nextAction?->type(), 'redirect_to_url');
+    }
+
+    /** @return array<string, mixed> */
+    private function capture(string $status): array
+    {
+        return [
+            'id' => 'CAPTURE_1',
+            'status' => $status,
+            'amount' => (object) ['currency_code' => 'USD', 'value' => '25.99'],
+            'create_time' => '2026-08-04T10:01:00Z',
+        ];
+    }
+
+    private function requestInfo(): ProviderRequestInfo
+    {
+        return new ProviderRequestInfo(receivedAt: new \DateTimeImmutable('2026-08-04T10:05:00Z'));
+    }
+}

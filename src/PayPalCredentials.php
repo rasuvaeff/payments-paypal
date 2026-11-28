@@ -23,6 +23,14 @@ final readonly class PayPalCredentials
         string $clientSecret,
     ) {
         $this->clientId = $this->token(value: $clientId, name: 'PayPal client id');
+
+        // RFC 7617: the server splits user-id:password at the first colon, so
+        // a colon in the id would move its tail into the secret. The core's
+        // AuthContext::basic() refuses it too; refusing here names the field
+        // when the credentials are built, not on the first token request.
+        if (str_contains($clientId, ':')) {
+            throw new \InvalidArgumentException('PayPal client id must not contain ":"');
+        }
         $this->clientSecret = $this->token(value: $clientSecret, name: 'PayPal client secret');
     }
 

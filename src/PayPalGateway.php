@@ -41,6 +41,13 @@ use Rasuvaeff\PaymentsPayPal\Internal\PayPalResponseMapper;
  */
 final readonly class PayPalGateway implements PaymentGatewayInterface, CaptureGatewayInterface, RefundGatewayInterface
 {
+    /**
+     * `PayPal-Request-Id` maxLength in the Orders v2 and Payments v2
+     * specifications (paypal-rest-api-specifications). The core accepts keys
+     * up to 255 bytes, so a longer one is refused here, before any request.
+     */
+    private const int REQUEST_ID_MAXIMUM_LENGTH = 108;
+
     private PayPalResponseMapper $mapper;
 
     public function __construct(
@@ -80,7 +87,7 @@ final readonly class PayPalGateway implements PaymentGatewayInterface, CaptureGa
         // how to fund the order on PayPal's approval page. Naming one is only
         // meaningful as an explicit "the PayPal wallet".
         if (
-            $paymentMethod !== null
+            $paymentMethod instanceof \Rasuvaeff\Payments\PaymentMethodReference
             && (($paymentMethod->kind !== null && $paymentMethod->kind !== 'paypal') || $paymentMethod->id !== 'paypal')
         ) {
             throw new \InvalidArgumentException('PayPal payment method must use the paypal id and kind');
@@ -117,6 +124,16 @@ final readonly class PayPalGateway implements PaymentGatewayInterface, CaptureGa
     #[\Override]
     public function retrievePayment(RetrievePaymentRequest $request): PaymentAttempt
     {
+        // A capture reference is what capturePayment() returns; reading it back
+        // is the only way to follow a PENDING capture (eCheck, review) to its
+        // outcome (review 2026-11-28, P-B5).
+        if ($request->payment->kind === 'capture') {
+            $this->assertPayment(reference: $request->payment, kind: 'capture');
+            [$payload, $info] = $this->send(method: 'GET', path: '/v2/payments/captures/' . $request->payment->id);
+
+            return $this->mapper->captureAttempt(payload: $payload, operationId: $request->operationId, requestInfo: $info);
+        }
+
         $this->assertPayment(reference: $request->payment, kind: 'order');
         [$payload, $info] = $this->send(method: 'GET', path: '/v2/checkout/orders/' . $request->payment->id);
 
@@ -173,6 +190,11 @@ final readonly class PayPalGateway implements PaymentGatewayInterface, CaptureGa
      */
     private function send(string $method, string $path, array $data = [], ?string $idempotencyKey = null, bool $fullRepresentation = false): array
     {
+        // Checked before the token request, so a refused key costs no call.
+        if ($idempotencyKey !== null && strlen($idempotencyKey) > self::REQUEST_ID_MAXIMUM_LENGTH) {
+            throw new \InvalidArgumentException('PayPal-Request-Id must be at most 108 characters');
+        }
+
         $auth = $this->accessTokenProvider->authentication();
         if ($idempotencyKey !== null) {
             $auth = AuthContext::fromHeaders(headers: $auth->headers() + ['PayPal-Request-Id' => $idempotencyKey]);

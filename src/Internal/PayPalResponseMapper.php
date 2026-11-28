@@ -36,7 +36,7 @@ final readonly class PayPalResponseMapper
      * @param array<string, mixed> $payload
      * @return array<string, mixed>
      */
-    private static function singlePurchaseUnit(array $payload): array
+    private function singlePurchaseUnit(array $payload): array
     {
         $units = PayPalPayload::objectList(payload: $payload, key: 'purchase_units');
 
@@ -56,11 +56,11 @@ final readonly class PayPalResponseMapper
     /**
      * @param array<string, mixed> $payload
      */
-    public function orderAttempt(array $payload, OperationId $operationId, ProviderRequestInfo $requestInfo): PaymentAttempt
+    private function buildOrderAttempt(array $payload, OperationId $operationId, ProviderRequestInfo $requestInfo): PaymentAttempt
     {
         $id = $this->id(value: PayPalPayload::string(payload: $payload, key: 'id'), name: 'PayPal order id');
         $status = PayPalPayload::string(payload: $payload, key: 'status');
-        $unit = self::singlePurchaseUnit(payload: $payload);
+        $unit = $this->singlePurchaseUnit(payload: $payload);
         $amount = PayPalMoney::decode(payload: PayPalPayload::object(payload: $unit, key: 'amount'));
         [$createdAt, $updatedAt] = $this->times(payload: $payload, receivedAt: $requestInfo->receivedAt);
         $capture = $status === self::ORDER_COMPLETED ? self::completedOrderCapture(unit: $unit) : null;
@@ -79,15 +79,20 @@ final readonly class PayPalResponseMapper
             requestInfo: $requestInfo,
             failure: $this->failure(payload: $source, status: $rawStatus),
             nextAction: $this->approvalLink(payload: $payload),
+            capturedAmount: match (true) {
+                $capture !== null => $this->capturedAmount(capture: $capture, status: $rawStatus),
+                $status === self::ORDER_COMPLETED => null,
+                default => new Money(minorUnits: 0, currency: $amount->currency),
+            },
         );
     }
 
     /**
      * @param array<string, mixed> $payload
      */
-    public function capturedOrderAttempt(array $payload, OperationId $operationId, ProviderRequestInfo $requestInfo): PaymentAttempt
+    private function buildCapturedOrderAttempt(array $payload, OperationId $operationId, ProviderRequestInfo $requestInfo): PaymentAttempt
     {
-        $unit = self::singlePurchaseUnit(payload: $payload);
+        $unit = $this->singlePurchaseUnit(payload: $payload);
         $payments = PayPalPayload::object(payload: $unit, key: 'payments');
         $captures = PayPalPayload::objectList(payload: $payments, key: 'captures');
 
@@ -101,13 +106,13 @@ final readonly class PayPalResponseMapper
             );
         }
 
-        return $this->captureAttempt(payload: $captures[0], operationId: $operationId, requestInfo: $requestInfo);
+        return $this->buildCaptureAttempt(payload: $captures[0], operationId: $operationId, requestInfo: $requestInfo);
     }
 
     /**
      * @param array<string, mixed> $payload
      */
-    public function captureAttempt(array $payload, OperationId $operationId, ProviderRequestInfo $requestInfo): PaymentAttempt
+    private function buildCaptureAttempt(array $payload, OperationId $operationId, ProviderRequestInfo $requestInfo): PaymentAttempt
     {
         $id = $this->id(value: PayPalPayload::string(payload: $payload, key: 'id'), name: 'PayPal capture id');
         $status = PayPalPayload::string(payload: $payload, key: 'status');
@@ -125,13 +130,30 @@ final readonly class PayPalResponseMapper
             updatedAt: $updatedAt,
             requestInfo: $requestInfo,
             failure: $this->failure(payload: $payload, status: $status),
+            capturedAmount: $this->capturedAmount(capture: $payload, status: $status),
         );
+    }
+
+    /**
+     * What a capture has taken: its amount once it completed (a later refund
+     * is a separate resource), nothing while it is pending or after it was
+     * declined or failed.
+     *
+     * @param array<string, mixed> $capture
+     */
+    private function capturedAmount(array $capture, string $status): Money
+    {
+        $amount = PayPalMoney::decode(payload: PayPalPayload::object(payload: $capture, key: 'amount'));
+
+        return in_array($status, ['COMPLETED', 'PARTIALLY_REFUNDED', 'REFUNDED'], strict: true)
+            ? $amount
+            : new Money(minorUnits: 0, currency: $amount->currency);
     }
 
     /**
      * @param array<string, mixed> $payload
      */
-    public function refundAttempt(array $payload, OperationId $operationId, ProviderRequestInfo $requestInfo, ?PaymentReference $fallbackPayment = null, ?Money $requestedAmount = null): RefundAttempt
+    private function buildRefundAttempt(array $payload, OperationId $operationId, ProviderRequestInfo $requestInfo, ?PaymentReference $fallbackPayment = null, ?Money $requestedAmount = null): RefundAttempt
     {
         $id = $this->id(value: PayPalPayload::string(payload: $payload, key: 'id'), name: 'PayPal refund id');
         $status = PayPalPayload::string(payload: $payload, key: 'status');
@@ -155,6 +177,66 @@ final readonly class PayPalResponseMapper
             requestInfo: $requestInfo,
             failure: $this->failure(payload: $payload, status: $status),
         );
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     */
+    public function orderAttempt(array $payload, OperationId $operationId, ProviderRequestInfo $requestInfo): PaymentAttempt
+    {
+        return self::guard(fn(): PaymentAttempt => $this->buildOrderAttempt(payload: $payload, operationId: $operationId, requestInfo: $requestInfo));
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     */
+    public function capturedOrderAttempt(array $payload, OperationId $operationId, ProviderRequestInfo $requestInfo): PaymentAttempt
+    {
+        return self::guard(fn(): PaymentAttempt => $this->buildCapturedOrderAttempt(payload: $payload, operationId: $operationId, requestInfo: $requestInfo));
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     */
+    public function captureAttempt(array $payload, OperationId $operationId, ProviderRequestInfo $requestInfo): PaymentAttempt
+    {
+        return self::guard(fn(): PaymentAttempt => $this->buildCaptureAttempt(payload: $payload, operationId: $operationId, requestInfo: $requestInfo));
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     */
+    public function refundAttempt(array $payload, OperationId $operationId, ProviderRequestInfo $requestInfo, ?PaymentReference $fallbackPayment = null, ?Money $requestedAmount = null): RefundAttempt
+    {
+        return self::guard(fn(): RefundAttempt => $this->buildRefundAttempt(
+            payload: $payload,
+            operationId: $operationId,
+            requestInfo: $requestInfo,
+            fallbackPayment: $fallbackPayment,
+            requestedAmount: $requestedAmount,
+        ));
+    }
+
+    /**
+     * A core value object refused a provider value (an oversized id, a
+     * malformed URL). Only MalformedResponseException is terminal for the
+     * webhook pipeline and tells a caller the provider answered something the
+     * adapter cannot represent (core contract).
+     *
+     * @template T
+     * @param \Closure(): T $map
+     * @return T
+     */
+    public static function guard(\Closure $map): mixed
+    {
+        try {
+            return $map();
+        } catch (\InvalidArgumentException $exception) {
+            throw new MalformedResponseException(
+                'PayPal response contains a value the payment contract rejects: ' . $exception->getMessage(),
+                previous: $exception,
+            );
+        }
     }
 
     public function requestInfo(ResponseInterface $response, \DateTimeImmutable $receivedAt): ProviderRequestInfo
@@ -289,7 +371,9 @@ final readonly class PayPalResponseMapper
             return null;
         }
         foreach (PayPalPayload::objectList(payload: $payload, key: 'links') as $link) {
-            if (($link['rel'] ?? null) === 'approve' && is_string($link['href'] ?? null)) {
+            // `approve` in the classic flow, `payer-action` when the order is
+            // created with payment_source (review 2026-11-28, P-C6).
+            if (in_array($link['rel'] ?? null, ['approve', 'payer-action'], strict: true) && is_string($link['href'] ?? null)) {
                 return new RedirectToUrl(url: PayPalPayload::string(payload: $link, key: 'href'));
             }
         }
@@ -300,7 +384,7 @@ final readonly class PayPalResponseMapper
     /**
      * @param array<string, mixed> $payload
      */
-    private function captureReference(array $payload): ?PaymentReference
+    public function captureReference(array $payload): ?PaymentReference
     {
         foreach (PayPalPayload::objectList(payload: $payload, key: 'links') as $link) {
             if (($link['rel'] ?? null) !== 'up' || !is_string($link['href'] ?? null)) {
@@ -326,7 +410,7 @@ final readonly class PayPalResponseMapper
         /** @var array<string, scalar|null> $details */
         $details = [];
         $reason = isset($payload['status_details']) && $payload['status_details'] instanceof \stdClass
-            ? get_object_vars($payload['status_details'])
+            ? PayPalPayload::fields(object: $payload['status_details'])
             : [];
         if (isset($reason['reason']) && is_string($reason['reason']) && $reason['reason'] !== '') {
             $details['reason'] = $reason['reason'];

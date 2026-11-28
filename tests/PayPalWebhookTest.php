@@ -9,9 +9,11 @@ use Nyholm\Psr7\Response;
 use Psr\Http\Message\RequestInterface;
 use Rasuvaeff\Payments\InvalidWebhook;
 use Rasuvaeff\Payments\JsonRequestBuilder;
+use Rasuvaeff\Payments\MalformedResponseException;
 use Rasuvaeff\Payments\PaymentProvider;
 use Rasuvaeff\Payments\PaymentState;
 use Rasuvaeff\Payments\ProviderEventType;
+use Rasuvaeff\Payments\RefundState;
 use Rasuvaeff\Payments\TransportInterface;
 use Rasuvaeff\Payments\ValidWebhook;
 use Rasuvaeff\Payments\WebhookInput;
@@ -475,6 +477,52 @@ final class PayPalWebhookTest
         when(fn() => $transport->send(Arg::any()))->returns(...$responses);
 
         return $transport;
+    }
+
+    /**
+     * The resource of PAYMENT.CAPTURE.REFUNDED / REVERSED is the refund; its
+     * `up` link names the capture (review P-B1).
+     */
+    public function mapsRefundAndReversalEventsToRefundObservations(): void
+    {
+        foreach (['PAYMENT.CAPTURE.REFUNDED', 'PAYMENT.CAPTURE.REVERSED'] as $name) {
+            $body = '{"id":"WH-1","event_type":"' . $name . '","create_time":"2026-08-04T10:03:00Z","resource":{"id":"REFUND_1","status":"COMPLETED",'
+                . '"links":[{"rel":"up","href":"https://api-m.paypal.com/v2/payments/captures/CAPTURE_1"}]}}';
+            $type = (new PayPalWebhookEventRecognizer())->recognize(providerEventType: $name) ?? throw new \LogicException();
+            $event = (new PayPalWebhookPayloadMapper())->map(input: $this->input(body: $body), type: $type);
+
+            Assert::same($event->refund?->id, 'REFUND_1');
+            Assert::same($event->payment->id, 'CAPTURE_1');
+            Assert::same($event->payment->kind, 'capture');
+            Assert::same($event->state, RefundState::Succeeded);
+        }
+    }
+
+    public function refusesARefundEventWithoutTheCaptureLink(): void
+    {
+        $body = '{"id":"WH-1","event_type":"PAYMENT.CAPTURE.REFUNDED","create_time":"2026-08-04T10:03:00Z","resource":{"id":"REFUND_1","status":"COMPLETED"}}';
+        $type = (new PayPalWebhookEventRecognizer())->recognize(providerEventType: 'PAYMENT.CAPTURE.REFUNDED') ?? throw new \LogicException();
+
+        Expect::exception(MalformedResponseException::class)->withMessage('PayPal refund webhook must link the refunded capture');
+        (new PayPalWebhookPayloadMapper())->map(input: $this->input(body: $body), type: $type);
+    }
+
+    public function mapsADeclinedCaptureEventToFailed(): void
+    {
+        $body = '{"id":"WH-1","event_type":"PAYMENT.CAPTURE.DECLINED","create_time":"2026-08-04T10:03:00Z","resource":{"id":"CAPTURE_1","status":"DECLINED"}}';
+        $type = (new PayPalWebhookEventRecognizer())->recognize(providerEventType: 'PAYMENT.CAPTURE.DECLINED') ?? throw new \LogicException();
+
+        Assert::same((new PayPalWebhookPayloadMapper())->map(input: $this->input(body: $body), type: $type)->state, PaymentState::Failed);
+    }
+
+    public function wrapsAValueObjectRefusalAsMalformed(): void
+    {
+        $body = '{"id":"WH-1","event_type":"PAYMENT.CAPTURE.PENDING","create_time":"2026-08-04T10:03:00Z","resource":{"id":"CAPTURE_1","status":"' . str_repeat('S', 256) . '"}}';
+        $type = (new PayPalWebhookEventRecognizer())->recognize(providerEventType: 'PAYMENT.CAPTURE.PENDING') ?? throw new \LogicException();
+
+        Expect::exception(MalformedResponseException::class)
+            ->withMessage('PayPal response contains a value the payment contract rejects: Observed raw status must not exceed 255 bytes');
+        (new PayPalWebhookPayloadMapper())->map(input: $this->input(body: $body), type: $type);
     }
 
     private function input(?string $body = null): WebhookInput

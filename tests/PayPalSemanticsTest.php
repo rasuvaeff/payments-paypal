@@ -195,11 +195,16 @@ final class PayPalSemanticsTest
         Assert::false($retrieve->hasHeader('Prefer'));
     }
 
-    public function doesNotRecognizeRefundedCaptureWithoutARefundIdentity(): void
+    /**
+     * Payments v2 event names (review P-B1): a declined capture is
+     * DECLINED (DENIED is the v1 name), and refunds and reversals arrive as
+     * REFUNDED / REVERSED.
+     */
+    public function recognizesThePaymentsV2CaptureEvents(): void
     {
-        Assert::null((new PayPalWebhookEventRecognizer())->recognize(
-            providerEventType: 'PAYMENT.CAPTURE.REFUNDED',
-        ));
+        foreach (['PAYMENT.CAPTURE.DECLINED', 'PAYMENT.CAPTURE.DENIED', 'PAYMENT.CAPTURE.REFUNDED', 'PAYMENT.CAPTURE.REVERSED'] as $name) {
+            Assert::same((new PayPalWebhookEventRecognizer())->recognize(providerEventType: $name)?->name, $name);
+        }
     }
 
     private function gateway(TransportInterface $transport): PayPalGateway

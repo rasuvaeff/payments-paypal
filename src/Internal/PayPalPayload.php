@@ -36,7 +36,7 @@ final class PayPalPayload
             throw new MalformedResponseException('PayPal response field "' . $key . '" must be an object');
         }
 
-        return get_object_vars($value);
+        return self::fields(object: $value);
     }
 
     /**
@@ -56,10 +56,25 @@ final class PayPalPayload
             if (!$item instanceof \stdClass) {
                 throw new MalformedResponseException('PayPal response field "' . $key . '" must contain objects');
             }
-            $result[] = get_object_vars($item);
+            $result[] = self::fields(object: $item);
         }
 
         return $result;
+    }
+
+    /**
+     * The members of a decoded JSON object. Every JSON member name is a
+     * string; PHP may hand a numeric one back as an int key, which only ever
+     * fails a lookup by name.
+     *
+     * @return array<string, mixed>
+     */
+    public static function fields(\stdClass $object): array
+    {
+        /** @var array<string, mixed> $fields */
+        $fields = get_object_vars($object);
+
+        return $fields;
     }
 
     private function __construct() {}

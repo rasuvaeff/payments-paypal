@@ -8,6 +8,7 @@ use Rasuvaeff\Payments\MalformedResponseException;
 use Rasuvaeff\Payments\ObservedPaymentEvent;
 use Rasuvaeff\Payments\PaymentReference;
 use Rasuvaeff\Payments\ProviderEventType;
+use Rasuvaeff\Payments\RefundReference;
 use Rasuvaeff\Payments\UnsupportedWebhookEventException;
 use Rasuvaeff\Payments\WebhookInput;
 use Rasuvaeff\Payments\WebhookPayloadMapperInterface;
@@ -18,6 +19,8 @@ use Rasuvaeff\PaymentsPayPal\Internal\PayPalResponseMapper;
 /** @api */
 final readonly class PayPalWebhookPayloadMapper implements WebhookPayloadMapperInterface
 {
+    private const array REFUND_EVENTS = ['PAYMENT.CAPTURE.REFUNDED', 'PAYMENT.CAPTURE.REVERSED'];
+
     #[\Override]
     public function map(WebhookInput $input, ProviderEventType $type): ObservedPaymentEvent
     {
@@ -25,6 +28,11 @@ final readonly class PayPalWebhookPayloadMapper implements WebhookPayloadMapperI
             throw new \InvalidArgumentException('PayPal webhook mapper requires the paypal provider');
         }
 
+        return PayPalResponseMapper::guard(fn(): ObservedPaymentEvent => $this->mapBody(input: $input, type: $type));
+    }
+
+    private function mapBody(WebhookInput $input, ProviderEventType $type): ObservedPaymentEvent
+    {
         try {
             $decoded = json_decode($input->rawBody, associative: false, depth: 512, flags: JSON_THROW_ON_ERROR);
         } catch (\JsonException $exception) {
@@ -33,7 +41,7 @@ final readonly class PayPalWebhookPayloadMapper implements WebhookPayloadMapperI
         if (!$decoded instanceof \stdClass) {
             throw new MalformedResponseException('PayPal webhook body must be a JSON object');
         }
-        $payload = get_object_vars($decoded);
+        $payload = PayPalPayload::fields(object: $decoded);
         $id = $this->id(value: PayPalPayload::string(payload: $payload, key: 'id'), name: 'PayPal event id');
         if (PayPalPayload::string(payload: $payload, key: 'event_type') !== $type->name) {
             throw new MalformedResponseException('PayPal webhook type does not match the recognized event type');
@@ -43,6 +51,9 @@ final readonly class PayPalWebhookPayloadMapper implements WebhookPayloadMapperI
 
         if (str_starts_with($type->name, 'CHECKOUT.ORDER.')) {
             return $this->orderEvent(id: $id, type: $type, resource: $resource, occurredAt: $occurredAt);
+        }
+        if (in_array($type->name, self::REFUND_EVENTS, strict: true)) {
+            return $this->refundEvent(id: $id, type: $type, resource: $resource, occurredAt: $occurredAt);
         }
         if (str_starts_with($type->name, 'PAYMENT.CAPTURE.')) {
             return $this->captureEvent(id: $id, type: $type, resource: $resource, occurredAt: $occurredAt);
@@ -99,6 +110,33 @@ final readonly class PayPalWebhookPayloadMapper implements WebhookPayloadMapperI
         $status = PayPalPayload::string(payload: $resource, key: 'status');
 
         return new ObservedPaymentEvent(providerEventId: $id, type: $type, payment: new PaymentReference(provider: PayPalProvider::get(), id: $captureId, kind: 'capture'), state: PayPalResponseMapper::paymentState(status: $status), rawStatus: $status, occurredAt: $occurredAt);
+    }
+
+    /**
+     * `PAYMENT.CAPTURE.REFUNDED` and `PAYMENT.CAPTURE.REVERSED` carry the
+     * refund resource; its `up` link names the capture it returns money from.
+     *
+     * @param array<string, mixed> $resource
+     */
+    private function refundEvent(string $id, ProviderEventType $type, array $resource, \DateTimeImmutable $occurredAt): ObservedPaymentEvent
+    {
+        $refundId = $this->id(value: PayPalPayload::string(payload: $resource, key: 'id'), name: 'PayPal refund id');
+        $status = PayPalPayload::string(payload: $resource, key: 'status');
+        $capture = isset($resource['links']) ? (new PayPalResponseMapper())->captureReference(payload: $resource) : null;
+
+        if (!$capture instanceof \Rasuvaeff\Payments\PaymentReference) {
+            throw new MalformedResponseException('PayPal refund webhook must link the refunded capture');
+        }
+
+        return new ObservedPaymentEvent(
+            providerEventId: $id,
+            type: $type,
+            payment: $capture,
+            state: PayPalResponseMapper::refundState(status: $status),
+            rawStatus: $status,
+            occurredAt: $occurredAt,
+            refund: new RefundReference(provider: PayPalProvider::get(), id: $refundId, kind: 'refund'),
+        );
     }
 
     /** @return non-empty-string */

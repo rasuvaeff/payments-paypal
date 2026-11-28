@@ -24,7 +24,7 @@ use Rasuvaeff\Payments\Psr18Transport;
  *
  * ```php
  * $gateway = PayPalGatewayFactory::create(
- *     accessTokenProvider: PayPalCachedTokenProvider(...),
+ *     accessTokenProvider: new PayPalCachedTokenProvider(...),
  *     client: $psr18Client,
  *     requestFactory: $psr17Factory,
  *     clock: $clock,

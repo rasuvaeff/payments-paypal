@@ -28,9 +28,12 @@ use Rasuvaeff\Payments\TransportInterface;
 use Rasuvaeff\PaymentsPayPal\PayPalGateway;
 use Rasuvaeff\PaymentsPayPal\PayPalGatewayConfig;
 use Rasuvaeff\PaymentsPayPal\PayPalResponseDecoder;
+use Rasuvaeff\PaymentsPayPal\Tests\Support\PayPalGenerators;
 use Rasuvaeff\PaymentsTesting\CaptureGatewayAssertions;
 use Rasuvaeff\PaymentsTesting\PaymentGatewayAssertions;
 use Rasuvaeff\PaymentsTesting\RefundGatewayAssertions;
+use Rasuvaeff\PropertyTesting\Classify;
+use Rasuvaeff\PropertyTesting\Property;
 use Rasuvaeff\Understudy\Arg;
 use Rasuvaeff\Understudy\Understudy;
 use Testo\Assert;
@@ -186,7 +189,6 @@ final class PayPalGatewayTest
     public static function invalidPaymentReferenceProvider(): iterable
     {
         yield 'foreign provider' => ['stripe', 'ORDER_1', 'order'];
-        yield 'capture kind for order lookup' => ['paypal', 'ORDER_1', 'capture'];
         yield 'id with invalid leading character' => ['paypal', '!ORDER_1', 'order'];
         yield 'id with leading newline' => ['paypal', "\nORDER_1", 'order'];
         yield 'id with space' => ['paypal', 'ORDER 1', 'order'];
@@ -350,6 +352,117 @@ final class PayPalGatewayTest
 
         Expect::exception(\InvalidArgumentException::class);
         $gateway->retrievePayment(new RetrievePaymentRequest(operationId: new OperationId(value: 'x'), payment: new PaymentReference(provider: new PaymentProvider(value: 'stripe'), id: 'ORDER_1', kind: 'order')));
+    }
+
+    /**
+     * `PayPal-Request-Id` is at most 108 characters (Orders v2 / Payments v2
+     * specs); the core allows 255. Any key within the cap reaches PayPal
+     * verbatim, a longer one is refused before any request (core 0.3
+     * contract, review P-B4).
+     */
+    #[Property(runs: 150, generators: [PayPalGenerators::class, 'requestId'])]
+    public function sendsAKeyWithinTheCapVerbatimAndRefusesALongerOne(string $key, string $operation): void
+    {
+        $fits = strlen($key) <= 108;
+        Classify::cover($fits, 'within the cap', 20.0);
+        Classify::cover(!$fits, 'over the cap', 20.0);
+        $transport = $this->transport(match ($operation) {
+            'create' => 'order-created',
+            'capture' => 'order-captured',
+            default => 'refund-completed',
+        });
+        $gateway = $this->gateway(transport: $transport);
+        $call = match ($operation) {
+            'create' => static fn(): mixed => $gateway->createPayment(request: new CreatePaymentRequest(
+                operationId: new OperationId(value: 'create-key'),
+                amount: new Money(minorUnits: 2599, currency: 'USD'),
+                idempotencyKey: $key,
+            )),
+            'capture' => static fn(): mixed => $gateway->capturePayment(request: new CapturePaymentRequest(
+                operationId: new OperationId(value: 'capture-key'),
+                payment: new PaymentReference(provider: $gateway->provider(), id: 'ORDER_1', kind: 'order'),
+                idempotencyKey: $key,
+            )),
+            default => static fn(): mixed => $gateway->createRefund(request: new CreateRefundRequest(
+                operationId: new OperationId(value: 'refund-key'),
+                payment: new PaymentReference(provider: $gateway->provider(), id: 'CAPTURE_1', kind: 'capture'),
+                idempotencyKey: $key,
+            )),
+        };
+
+        try {
+            $call();
+        } catch (\InvalidArgumentException $exception) {
+            Assert::false($fits);
+            Assert::same($exception->getMessage(), 'PayPal-Request-Id must be at most 108 characters');
+            verify(fn() => $transport->send(Arg::any()), times: 0);
+
+            return;
+        }
+
+        Assert::true($fits);
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 1);
+        Assert::same($sent->last()->getHeaderLine('PayPal-Request-Id'), $key);
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function sendsAKeyWithinTheCapVerbatimAndRefusesALongerOneExamples(): iterable
+    {
+        yield 'exactly 108' => [str_repeat('k', 108), 'create'];
+        yield '109' => [str_repeat('k', 109), 'refund'];
+    }
+
+    public function sendsTheGeneratedKeyOfACreateWithoutOne(): void
+    {
+        $transport = $this->transport('order-created');
+        $request = new CreatePaymentRequest(operationId: new OperationId(value: 'create-generated'), amount: new Money(minorUnits: 2599, currency: 'USD'));
+        $this->gateway(transport: $transport)->createPayment(request: $request);
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 1);
+
+        Assert::same($sent->last()->getHeaderLine('PayPal-Request-Id'), $request->idempotencyKey);
+        Assert::same(strlen($request->idempotencyKey), 36);
+    }
+
+    /**
+     * HUF is zero-decimal at PayPal: 1000 forints (100000 fillér in the core)
+     * go out as "1000", and a fractional amount is refused before any call.
+     */
+    public function sendsHufInWholeForintsAndRefusesFractions(): void
+    {
+        $transport = $this->transportReturning(new Response(status: 200, body: '{"id":"ORDER_HUF","status":"CREATED","purchase_units":[{"amount":{"currency_code":"HUF","value":"1000"}}],"create_time":"2026-08-04T10:00:00Z"}'));
+        $gateway = $this->gateway(transport: $transport);
+        $attempt = $gateway->createPayment(request: new CreatePaymentRequest(operationId: new OperationId(value: 'huf'), amount: new Money(minorUnits: 100_000, currency: 'HUF')));
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 1);
+
+        Assert::same($this->decodedBody($sent->last())['purchase_units'][0]['amount'] ?? null, ['currency_code' => 'HUF', 'value' => '1000']);
+        Assert::true($attempt->amount->equals(new Money(minorUnits: 100_000, currency: 'HUF')));
+
+        Expect::exception(\InvalidArgumentException::class);
+        $gateway->createPayment(request: new CreatePaymentRequest(operationId: new OperationId(value: 'huf-fraction'), amount: new Money(minorUnits: 100_050, currency: 'HUF')));
+    }
+
+    /**
+     * A capture reference reads `/v2/payments/captures/{id}`, so a PENDING
+     * capture can be followed to its outcome (review P-B5).
+     */
+    public function retrievesACaptureByItsReference(): void
+    {
+        $transport = $this->transportReturning(new Response(status: 200, body: '{"id":"CAPTURE_1","status":"PENDING","amount":{"currency_code":"USD","value":"25.99"},"create_time":"2026-08-04T10:01:00Z"}'));
+        $gateway = $this->gateway(transport: $transport);
+        $attempt = $gateway->retrievePayment(request: new RetrievePaymentRequest(
+            operationId: new OperationId(value: 'retrieve-capture'),
+            payment: new PaymentReference(provider: $gateway->provider(), id: 'CAPTURE_1', kind: 'capture'),
+        ));
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 1);
+
+        Assert::same((string) $sent->last()->getUri(), 'https://api-m.paypal.com/v2/payments/captures/CAPTURE_1');
+        Assert::same($attempt->state, PaymentState::Processing);
+        Assert::same($attempt->payment->kind, 'capture');
+        Assert::true($attempt->capturedAmount?->equals(new Money(minorUnits: 0, currency: 'USD')) ?? false);
     }
 
     private function gateway(TransportInterface $transport, ?PayPalGatewayConfig $config = null): PayPalGateway

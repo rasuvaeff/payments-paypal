@@ -242,4 +242,23 @@ final class PayPalConfigurationTest
 
         return $transport;
     }
+
+    /**
+     * RFC 7617 splits user-id:password at the first colon; a colon in the
+     * client id would move its tail into the secret. Refused when the
+     * credentials are built, naming the field.
+     */
+    public function refusesAColonInTheClientId(): void
+    {
+        Expect::exception(\InvalidArgumentException::class)->withMessage('PayPal client id must not contain ":"');
+        new PayPalCredentials(clientId: 'client:id', clientSecret: 'secret');
+    }
+
+    public function acceptsAColonInTheClientSecret(): void
+    {
+        Assert::same(
+            (new PayPalCredentials(clientId: 'client', clientSecret: 'se:cret'))->authentication()->headers()['Authorization'] ?? null,
+            'Basic ' . base64_encode('client:se:cret'),
+        );
+    }
 }

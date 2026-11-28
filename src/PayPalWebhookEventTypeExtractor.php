@@ -6,6 +6,7 @@ namespace Rasuvaeff\PaymentsPayPal;
 
 use Rasuvaeff\Payments\WebhookEventTypeExtractorInterface;
 use Rasuvaeff\Payments\WebhookInput;
+use Rasuvaeff\PaymentsPayPal\Internal\PayPalPayload;
 
 /** @api */
 final readonly class PayPalWebhookEventTypeExtractor implements WebhookEventTypeExtractorInterface
@@ -21,7 +22,7 @@ final readonly class PayPalWebhookEventTypeExtractor implements WebhookEventType
         if (!$decoded instanceof \stdClass) {
             return null;
         }
-        $payload = get_object_vars($decoded);
+        $payload = PayPalPayload::fields(object: $decoded);
         if (!isset($payload['event_type']) || !is_string($payload['event_type']) || $payload['event_type'] === '') {
             return null;
         }

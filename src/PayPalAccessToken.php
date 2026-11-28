@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Rasuvaeff\PaymentsPayPal;
 
 use Rasuvaeff\Payments\AuthContext;
-use Rasuvaeff\Payments\Internal\Assert;
 
 /**
  * A PayPal OAuth access token with the expiry PayPal reported for it. The
@@ -16,6 +15,8 @@ use Rasuvaeff\Payments\Internal\Assert;
  */
 final readonly class PayPalAccessToken
 {
+    private const int TOKEN_MAXIMUM_LENGTH = 4096;
+
     /**
      * Private on purpose: a bearer token is a credential, and a public
      * property puts it into `json_encode()` of the containing object and into
@@ -32,7 +33,13 @@ final readonly class PayPalAccessToken
         string $token,
         public \DateTimeImmutable $expiresAt,
     ) {
-        Assert::nonEmpty(value: $token, name: 'PayPal access token', maximumLength: 4096);
+        if ($token === '') {
+            throw new \InvalidArgumentException('PayPal access token must not be empty');
+        }
+
+        if (strlen($token) > self::TOKEN_MAXIMUM_LENGTH) {
+            throw new \InvalidArgumentException('PayPal access token must not exceed ' . self::TOKEN_MAXIMUM_LENGTH . ' bytes');
+        }
 
         $this->token = $token;
     }

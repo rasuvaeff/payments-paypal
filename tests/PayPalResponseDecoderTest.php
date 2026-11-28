@@ -15,6 +15,10 @@ use Rasuvaeff\Payments\RefundFailedException;
 use Rasuvaeff\Payments\ServerException;
 use Rasuvaeff\Payments\UnauthorizedException;
 use Rasuvaeff\PaymentsPayPal\PayPalResponseDecoder;
+use Rasuvaeff\PropertyTesting\ArbitraryInterface;
+use Rasuvaeff\PropertyTesting\Classify;
+use Rasuvaeff\PropertyTesting\Gen;
+use Rasuvaeff\PropertyTesting\Property;
 use Testo\Assert;
 use Testo\Codecov\Covers;
 use Testo\Data\DataProvider;
@@ -50,10 +54,11 @@ final class PayPalResponseDecoderTest
         yield 'server error' => [500, '{"name":"ERROR_NAME","message":"failed"}', ServerException::class];
         yield 'bad gateway' => [502, '{"name":"ERROR_NAME","message":"failed"}', ServerException::class];
         yield 'bad request without issue' => [400, '{"name":"ERROR_NAME","message":"failed"}', PaymentException::class];
-        yield 'refund code maps to refund failure' => [400, '{"name":"REFUND_NOT_COMPLETED","message":"refund failed"}', RefundFailedException::class];
+        yield 'refund issue maps to refund failure' => [422, '{"name":"UNPROCESSABLE_ENTITY","message":"refund failed","details":[{"issue":"REFUND_AMOUNT_EXCEEDED"}]}', RefundFailedException::class];
+        yield 'a code merely mentioning refunds is a plain failure' => [400, '{"name":"REFUND_NOT_COMPLETED","message":"refund failed"}', PaymentException::class];
         yield 'decline issue maps to provider decline' => [422, '{"message":"declined","details":[{"issue":"PAYER_CANNOT_PAY"}]}', ProviderDeclinedException::class];
         yield 'non-decline issue stays a generic failure' => [422, '{"message":"unprocessed","details":[{"issue":"FIELD_NOT_FOUND"}]}', PaymentException::class];
-        yield 'refund issue wins over the generic default' => [422, '{"message":"refund issue","details":[{"issue":"REFUND_FAILED"}]}', RefundFailedException::class];
+        yield 'refund issue wins over the generic default' => [422, '{"message":"refund issue","details":[{"issue":"REFUND_TIME_LIMIT_EXCEEDED"}]}', RefundFailedException::class];
     }
 
     public function acceptsBothInclusiveSuccessBoundaries(): void
@@ -71,7 +76,7 @@ final class PayPalResponseDecoderTest
         $decoder = new PayPalResponseDecoder();
 
         Expect::exception(RefundFailedException::class);
-        $decoder->decode(response: new Response(status: 400, body: '{"name":"REFUND_NOT_COMPLETED","message":"refund failed"}'));
+        $decoder->decode(response: new Response(status: 422, body: '{"name":"UNPROCESSABLE_ENTITY","message":"refund failed","details":[{"issue":"REFUND_NOT_ALLOWED"}]}'));
     }
 
     #[DataProvider('retryAfterProvider')]
@@ -252,5 +257,55 @@ final class PayPalResponseDecoderTest
         Expect::exception(MalformedResponseException::class)
             ->withMessage('PayPal response is not valid JSON');
         $decoder->decode(response: new Response(status: 200, body: $nesting512));
+    }
+
+    /**
+     * Error mapping is a total function of status and issue: the exact
+     * exception class (not a parent) follows the documented table — status
+     * rows first, then decline issues, then refund issues, else the base
+     * class — for any status 400–599 and any issue code.
+     */
+    #[Property(runs: 300)]
+    public function mapsEveryErrorToExactlyOneDocumentedClass(int $status, string $issue): void
+    {
+        $expected = match (true) {
+            $status === 401 => UnauthorizedException::class,
+            $status === 403 => ForbiddenException::class,
+            $status === 404 => NotFoundException::class,
+            $status === 429 => RateLimitedException::class,
+            $status >= 500 => ServerException::class,
+            in_array($issue, ['INSTRUMENT_DECLINED', 'PAYER_CANNOT_PAY', 'PAYMENT_DENIED', 'TRANSACTION_REFUSED'], strict: true) => ProviderDeclinedException::class,
+            in_array($issue, ['CAPTURE_FULLY_REFUNDED', 'REFUND_AMOUNT_EXCEEDED', 'REFUND_NOT_ALLOWED', 'REFUND_TIME_LIMIT_EXCEEDED'], strict: true) => RefundFailedException::class,
+            default => PaymentException::class,
+        };
+        Classify::cover($status >= 500, 'server', 10.0);
+        Classify::cover($expected === ProviderDeclinedException::class, 'declined', 5.0);
+        Classify::cover($expected === RefundFailedException::class, 'refund', 5.0);
+        Classify::cover($expected === PaymentException::class, 'generic', 5.0);
+
+        try {
+            (new PayPalResponseDecoder())->decode(response: new Response(
+                status: $status,
+                body: '{"name":"UNPROCESSABLE_ENTITY","message":"failed","details":[{"issue":"' . $issue . '"}]}',
+            ));
+            Assert::fail('Expected a provider exception');
+        } catch (PaymentException $exception) {
+            Assert::same($exception::class, $expected);
+            Assert::same($exception->providerCode, $issue);
+        }
+    }
+
+    /** @return array<string, ArbitraryInterface> */
+    public static function mapsEveryErrorToExactlyOneDocumentedClassGenerators(): array
+    {
+        return [
+            'status' => Gen::frequency([[3, Gen::intBetween(400, 499)], [1, Gen::intBetween(500, 599)], [1, Gen::elements([401, 403, 404, 429])]]),
+            'issue' => Gen::frequency([
+                [2, Gen::elements(['INSTRUMENT_DECLINED', 'PAYER_CANNOT_PAY', 'PAYMENT_DENIED', 'TRANSACTION_REFUSED'])],
+                [2, Gen::elements(['CAPTURE_FULLY_REFUNDED', 'REFUND_AMOUNT_EXCEEDED', 'REFUND_NOT_ALLOWED', 'REFUND_TIME_LIMIT_EXCEEDED'])],
+                [1, Gen::elements(['REFUND_NOT_COMPLETED', 'INVALID_REQUEST', 'ORDER_ALREADY_CAPTURED'])],
+                [1, Gen::stringFrom('ABCDEFGHIJKLMNOPQRSTUVWXYZ_', 1, 30)],
+            ]),
+        ];
     }
 }

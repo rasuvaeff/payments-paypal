@@ -15,8 +15,16 @@ final readonly class PayPalWebhookEventRecognizer implements WebhookEventRecogni
         'CHECKOUT.ORDER.APPROVED',
         'CHECKOUT.ORDER.COMPLETED',
         'PAYMENT.CAPTURE.COMPLETED',
+        // Payments v2 names a declined capture DECLINED; DENIED is the v1 name,
+        // kept for endpoints still subscribed to it
+        // (https://developer.paypal.com/api/rest/webhooks/event-names/).
+        'PAYMENT.CAPTURE.DECLINED',
         'PAYMENT.CAPTURE.DENIED',
         'PAYMENT.CAPTURE.PENDING',
+        // The resource of these two is a refund of the capture: a merchant
+        // refund (also from the dashboard) and a reversal (chargeback).
+        'PAYMENT.CAPTURE.REFUNDED',
+        'PAYMENT.CAPTURE.REVERSED',
     ];
 
     #[\Override]

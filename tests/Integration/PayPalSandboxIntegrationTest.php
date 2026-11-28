@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\PaymentsPayPal\Tests\Integration;
 
-use Nyholm\Psr7\Client;
+use GuzzleHttp\Client;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Rasuvaeff\Payments\CreatePaymentRequest;
 use Rasuvaeff\Payments\FormRequestBuilder;
@@ -22,6 +22,7 @@ use Rasuvaeff\PaymentsPayPal\PayPalOAuthTokenProvider;
 use Rasuvaeff\PaymentsPayPal\PayPalResponseDecoder;
 use Testo\Assert;
 use Testo\Codecov\CoversNothing;
+use Testo\Core\Exception\SkipTest;
 use Testo\Test;
 
 #[Test]
@@ -34,14 +35,16 @@ final class PayPalSandboxIntegrationTest
         $clientSecret = \getenv('PAYPAL_CLIENT_SECRET');
 
         if ($clientId === false || $clientId === '' || $clientSecret === false || $clientSecret === '') {
-            return;
+            throw new SkipTest('PAYPAL_CLIENT_ID / PAYPAL_CLIENT_SECRET are not set; the sandbox suite never runs without sandbox credentials');
         }
 
+        // Only the sandbox: this suite creates orders and must never reach live PayPal.
+        $baseUri = 'https://api-m.sandbox.paypal.com';
         $factory = new Psr17Factory();
-        $baseUri = (string) (\getenv('PAYPAL_API_BASE_URI') ?: 'https://api-m.sandbox.paypal.com');
-        $config = new PayPalGatewayConfig(apiBaseUri: $baseUri, sandbox: $baseUri !== 'https://api-m.paypal.com');
-        $credentials = new PayPalCredentials(clientId: (string) $clientId, clientSecret: (string) $clientSecret);
-        $transport = new Psr18Transport(client: new Client());
+        $config = new PayPalGatewayConfig(apiBaseUri: $baseUri, sandbox: true);
+        $credentials = new PayPalCredentials(clientId: $clientId, clientSecret: $clientSecret);
+        $transport = new Psr18Transport(client: new Client(['timeout' => 30, 'http_errors' => false]));
+        $clock = new SystemClock();
 
         $gateway = new PayPalGateway(
             accessTokenProvider: new PayPalOAuthTokenProvider(
@@ -49,12 +52,13 @@ final class PayPalSandboxIntegrationTest
                 transport: $transport,
                 formRequestBuilder: new FormRequestBuilder(requestFactory: $factory, streamFactory: $factory),
                 responseDecoder: new PayPalResponseDecoder(),
+                clock: $clock,
                 config: $config,
             ),
             transport: $transport,
             requestBuilder: new JsonRequestBuilder(requestFactory: $factory, streamFactory: $factory),
             responseDecoder: new PayPalResponseDecoder(),
-            clock: new SystemClock(),
+            clock: $clock,
             config: $config,
         );
 

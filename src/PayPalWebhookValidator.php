@@ -9,6 +9,7 @@ use Rasuvaeff\Payments\PaymentProvider;
 use Rasuvaeff\Payments\ValidWebhook;
 use Rasuvaeff\Payments\WebhookInput;
 use Rasuvaeff\Payments\WebhookValidatorInterface;
+use Rasuvaeff\PaymentsPayPal\Internal\PayPalPayload;
 use Rasuvaeff\PaymentsPayPal\Internal\PayPalProvider;
 
 /** @api */
@@ -40,7 +41,7 @@ final readonly class PayPalWebhookValidator implements WebhookValidatorInterface
         if (!$decoded instanceof \stdClass) {
             return new InvalidWebhook(reason: 'PayPal webhook body is not a JSON object');
         }
-        $payload = get_object_vars($decoded);
+        $payload = PayPalPayload::fields(object: $decoded);
         $id = $payload['id'] ?? null;
         if (!is_string($id) || $id === '' || preg_match('/^[A-Za-z0-9_-]+\z/', $id) !== 1 || strlen($id) > 255) {
             return new InvalidWebhook(reason: 'PayPal webhook event id is invalid');
