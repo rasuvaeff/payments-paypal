@@ -16,6 +16,7 @@ use Rasuvaeff\Payments\Money;
 use Rasuvaeff\Payments\PartialRefundCapability;
 use Rasuvaeff\Payments\PaymentAttempt;
 use Rasuvaeff\Payments\PaymentGatewayInterface;
+use Rasuvaeff\Payments\PaymentMethodReference;
 use Rasuvaeff\Payments\PaymentProvider;
 use Rasuvaeff\Payments\PaymentReference;
 use Rasuvaeff\Payments\ProviderRequestInfo;
@@ -89,13 +90,13 @@ final readonly class PayPalGateway implements PaymentGatewayInterface, CaptureGa
         // how to fund the order on PayPal's approval page. Naming one is only
         // meaningful as an explicit "the PayPal wallet".
         if (
-            $paymentMethod instanceof \Rasuvaeff\Payments\PaymentMethodReference
+            $paymentMethod instanceof PaymentMethodReference
             && (($paymentMethod->kind !== null && $paymentMethod->kind !== 'paypal') || $paymentMethod->id !== 'paypal')
         ) {
             throw new \InvalidArgumentException('PayPal payment method must use the paypal id and kind');
         }
         if ($request->captureMethod === CaptureMethod::Manual) {
-            throw new \InvalidArgumentException("PayPal manual authorization is not supported");
+            throw new \InvalidArgumentException('PayPal manual authorization is not supported');
         }
         $unit = [
             'amount' => [
@@ -148,7 +149,7 @@ final readonly class PayPalGateway implements PaymentGatewayInterface, CaptureGa
     {
         $this->assertPayment(reference: $request->payment, kind: 'order');
         if ($request->amount instanceof Money) {
-            throw new \InvalidArgumentException("PayPal order capture does not support a partial amount");
+            throw new \InvalidArgumentException('PayPal order capture does not support a partial amount');
         }
         [$payload, $info] = $this->send(method: 'POST', path: '/v2/checkout/orders/' . $request->payment->id . '/capture', idempotencyKey: $request->idempotencyKey, fullRepresentation: true, ordersApi: true);
 

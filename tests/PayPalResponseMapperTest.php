@@ -212,6 +212,20 @@ final class PayPalResponseMapperTest
         yield 'negative retry' => [['Retry-After' => '-1'], null, null];
     }
 
+    public function mapsAnOversizedDebugIdToAMalformedResponse(): void
+    {
+        // The provider debug id is untrusted header data like any response
+        // field: the VO refusal surfaces as the terminal MalformedResponseException
+        // (adapter contract), not as a raw InvalidArgumentException.
+        Expect::exception(MalformedResponseException::class)->withMessage(
+            'PayPal response contains a value the payment contract rejects: Provider request id must not exceed 255 bytes',
+        );
+        (new PayPalResponseMapper())->requestInfo(
+            response: new Response(status: 200, headers: ['PayPal-Debug-Id' => str_repeat('d', 256)]),
+            receivedAt: new \DateTimeImmutable('2026-08-04T10:05:00Z'),
+        );
+    }
+
     #[DataProvider('timesProvider')]
     public function takesUpdateTimeNeverBeforeCreateTime(array $extra, string $updated): void
     {

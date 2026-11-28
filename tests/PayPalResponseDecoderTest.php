@@ -72,6 +72,65 @@ final class PayPalResponseDecoderTest
         $decoder->decode(response: new Response(status: 300, body: '{"message":"moved"}'));
     }
 
+    /**
+     * The status decides before the body is read, as the core decoder does:
+     * the HTML or empty page a load balancer, CDN or WAF serves during an
+     * outage is classified by its status, so a 5xx stays a retryable
+     * ServerException rather than a MalformedResponseException.
+     */
+    #[DataProvider('nonJsonErrorBodyProvider')]
+    public function classifiesANonJsonErrorBodyByItsStatus(int $status, string $body, string $exceptionClass): void
+    {
+        Expect::exception($exceptionClass)->withMessage('PayPal request failed');
+        (new PayPalResponseDecoder())->decode(response: new Response(status: $status, body: $body));
+    }
+
+    /** @return iterable<string, array{int, string, class-string<PaymentException>}> */
+    public static function nonJsonErrorBodyProvider(): iterable
+    {
+        yield 'html 5xx page stays a server error' => [502, '<html>upstream error</html>', ServerException::class];
+        yield 'html 401 page stays unauthorized' => [401, '<html>sign in</html>', UnauthorizedException::class];
+        yield 'empty 429 body stays rate limited' => [429, '', RateLimitedException::class];
+    }
+
+    public function readsAStreamAMiddlewareAlreadyConsumed(): void
+    {
+        $response = new Response(status: 200, body: '{"id":"ORDER_1","status":"CREATED"}');
+        // The logging middleware read the body and left the stream at its end.
+        $response->getBody()->getContents();
+
+        $payload = (new PayPalResponseDecoder())->decode(response: $response);
+
+        Assert::same($payload, ['id' => 'ORDER_1', 'status' => 'CREATED']);
+    }
+
+    public function capsTheProviderMessage(): void
+    {
+        try {
+            (new PayPalResponseDecoder())->decode(
+                response: new Response(status: 400, body: '{"name":"ERROR_NAME","message":"' . str_repeat('x', 2_000) . '"}'),
+            );
+            Assert::fail('Expected a provider exception');
+        } catch (PaymentException $exception) {
+            Assert::same(strlen($exception->getMessage()), 1_024);
+        }
+    }
+
+    public function truncatesOnAValidUtf8Boundary(): void
+    {
+        // 1023 ASCII bytes plus one two-byte character: the byte cap lands
+        // inside the sequence, and the walk-back must keep the text valid.
+        try {
+            (new PayPalResponseDecoder())->decode(
+                response: new Response(status: 400, body: '{"message":"' . str_repeat('a', 1_023) . 'б"}'),
+            );
+            Assert::fail('Expected a provider exception');
+        } catch (PaymentException $exception) {
+            Assert::same(strlen($exception->getMessage()), 1_023);
+            Assert::true(preg_match('//u', $exception->getMessage()) === 1);
+        }
+    }
+
     public function mapsRefundFailuresAndNonDeclineIssuesToDistinctClasses(): void
     {
         $decoder = new PayPalResponseDecoder();
