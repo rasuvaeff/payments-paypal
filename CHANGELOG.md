@@ -56,8 +56,9 @@ contract suite comes from `rasuvaeff/payments-testing` `^0.2` (dev).
 - A multi-unit order or an order with several captures is refused with
   `MalformedResponseException` instead of being reported from its first
   element.
-- A `PayPal-Request-Id` longer than 108 characters is refused before any
-  Orders v2 request.
+- A `PayPal-Request-Id` longer than 108 characters is refused before an
+  Orders v2 request (order create, capture); a refund (Payments v2, up to
+  10000) takes any core key.
 - A refund's payment reference is taken from the response first and falls
   back to the request.
 - A value a core value object refuses is `MalformedResponseException`, so the

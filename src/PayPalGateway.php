@@ -42,11 +42,12 @@ use Rasuvaeff\PaymentsPayPal\Internal\PayPalResponseMapper;
 final readonly class PayPalGateway implements PaymentGatewayInterface, CaptureGatewayInterface, RefundGatewayInterface
 {
     /**
-     * `PayPal-Request-Id` maxLength in the Orders v2 and Payments v2
-     * specifications (paypal-rest-api-specifications). The core accepts keys
-     * up to 255 bytes, so a longer one is refused here, before any request.
+     * `PayPal-Request-Id` maxLength on Orders v2 (paypal-rest-api-specifications,
+     * checkout_orders_v2.json). The core accepts keys up to 255 bytes, so a
+     * longer one is refused before an order create or capture. Payments v2
+     * (refund) allows 10000 (payments_payment_v2.json), above any core key.
      */
-    private const int REQUEST_ID_MAXIMUM_LENGTH = 108;
+    private const int ORDERS_REQUEST_ID_MAXIMUM_LENGTH = 108;
 
     private PayPalResponseMapper $mapper;
 
@@ -116,6 +117,7 @@ final readonly class PayPalGateway implements PaymentGatewayInterface, CaptureGa
             ],
             idempotencyKey: $request->idempotencyKey,
             fullRepresentation: true,
+            ordersApi: true,
         );
 
         return $this->mapper->orderAttempt(payload: $payload, operationId: $request->operationId, requestInfo: $info);
@@ -147,7 +149,7 @@ final readonly class PayPalGateway implements PaymentGatewayInterface, CaptureGa
         if ($request->amount instanceof Money) {
             throw new \InvalidArgumentException("PayPal order capture does not support a partial amount");
         }
-        [$payload, $info] = $this->send(method: 'POST', path: '/v2/checkout/orders/' . $request->payment->id . '/capture', idempotencyKey: $request->idempotencyKey, fullRepresentation: true);
+        [$payload, $info] = $this->send(method: 'POST', path: '/v2/checkout/orders/' . $request->payment->id . '/capture', idempotencyKey: $request->idempotencyKey, fullRepresentation: true, ordersApi: true);
 
         return $this->mapper->capturedOrderAttempt(payload: $payload, operationId: $request->operationId, requestInfo: $info);
     }
@@ -198,10 +200,10 @@ final readonly class PayPalGateway implements PaymentGatewayInterface, CaptureGa
      * @param array<string, mixed> $data
      * @return array{array<string, mixed>, ProviderRequestInfo}
      */
-    private function send(string $method, string $path, array $data = [], ?string $idempotencyKey = null, bool $fullRepresentation = false): array
+    private function send(string $method, string $path, array $data = [], ?string $idempotencyKey = null, bool $fullRepresentation = false, bool $ordersApi = false): array
     {
         // Checked before the token request, so a refused key costs no call.
-        if ($idempotencyKey !== null && strlen($idempotencyKey) > self::REQUEST_ID_MAXIMUM_LENGTH) {
+        if ($ordersApi && $idempotencyKey !== null && strlen($idempotencyKey) > self::ORDERS_REQUEST_ID_MAXIMUM_LENGTH) {
             throw new \InvalidArgumentException('PayPal-Request-Id must be at most 108 characters');
         }
 

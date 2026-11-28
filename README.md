@@ -176,9 +176,10 @@ takes without decimals ([PayPal currency codes](https://developer.paypal.com/ref
 
 ### Idempotency, timeouts and retries
 
-- `PayPal-Request-Id` carries the request's `idempotencyKey`. PayPal accepts at
-  most **108 characters**; a longer key is refused with
-  `InvalidArgumentException` before any request (the core allows 255). PayPal
+- `PayPal-Request-Id` carries the request's `idempotencyKey`. Orders v2 (order
+  create and capture) accepts at most **108 characters**; a longer key is
+  refused with `InvalidArgumentException` before the request (the core allows
+  255). A refund (Payments v2, up to 10000) takes any core key. PayPal
   keeps a request id for about 6 hours, not 24 like Stripe: a retry after that
   repeats the operation.
 - A `CreatePaymentRequest` without a key gets a 36-character UUID from the core,

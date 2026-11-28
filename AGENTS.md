@@ -52,8 +52,9 @@ No PHP/Composer on the host. Use `make build`, `make test`, `make mutation`,
 - Amount conversion uses ISO currency exponents and integer minor units only,
   all in `Internal\PayPalMoney`; HUF/TWD are whole units at PayPal (divisible by
   100, sent `/100`). A new currency rule goes there and into the README table.
-- `PayPal-Request-Id` is capped at 108 characters before any request,
-  including the token call.
+- `PayPal-Request-Id` is capped at 108 characters on Orders v2 calls (order
+  create and capture) before any request, including the token call; refund
+  (Payments v2) allows 10000, above the core's 255.
 - Mapper entry points run through `PayPalResponseMapper::guard()`, which turns
   value-object `InvalidArgumentException` into `MalformedResponseException`;
   anything else escaping a webhook mapper is answered 503 and redelivered forever.

@@ -361,17 +361,19 @@ final class PayPalGatewayTest
     }
 
     /**
-     * `PayPal-Request-Id` is at most 108 characters (Orders v2 / Payments v2
-     * specs); the core allows 255. Any key within the cap reaches PayPal
-     * verbatim, a longer one is refused before any request (core 0.3
-     * contract, review P-B4).
+     * `PayPal-Request-Id` is at most 108 characters on Orders v2 (order
+     * create and capture) and at most 10000 on Payments v2 (refund), per
+     * paypal-rest-api-specifications; the core allows 255. Any key within the
+     * operation's cap reaches PayPal verbatim, a longer one is refused before
+     * any request.
      */
     #[Property(runs: 150, generators: [PayPalGenerators::class, 'requestId'])]
     public function sendsAKeyWithinTheCapVerbatimAndRefusesALongerOne(string $key, string $operation): void
     {
-        $fits = strlen($key) <= 108;
+        $fits = $operation === 'refund' || strlen($key) <= 108;
         Classify::cover($fits, 'within the cap', 20.0);
-        Classify::cover(!$fits, 'over the cap', 20.0);
+        Classify::cover(!$fits, 'over the cap', 10.0);
+        Classify::cover($operation === 'refund' && strlen($key) > 108, 'refund longer than the Orders cap', 5.0);
         $transport = $this->transport(match ($operation) {
             'create' => 'order-created',
             'capture' => 'order-captured',
@@ -416,7 +418,9 @@ final class PayPalGatewayTest
     public static function sendsAKeyWithinTheCapVerbatimAndRefusesALongerOneExamples(): iterable
     {
         yield 'exactly 108' => [str_repeat('k', 108), 'create'];
-        yield '109' => [str_repeat('k', 109), 'refund'];
+        yield '109 on create' => [str_repeat('k', 109), 'create'];
+        yield '109 on capture' => [str_repeat('k', 109), 'capture'];
+        yield '255 on refund (Payments v2 allows 10000)' => [str_repeat('k', 255), 'refund'];
     }
 
     public function sendsTheGeneratedKeyOfACreateWithoutOne(): void

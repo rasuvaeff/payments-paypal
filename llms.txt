@@ -9,8 +9,9 @@ Install: `composer require rasuvaeff/payments-paypal`
 - Use integer `Money` (ISO 4217 minor units); the adapter converts to PayPal's
   decimal `value` without floats. HUF/TWD are whole units at PayPal: an amount
   not divisible by 100 throws `InvalidArgumentException` before any request.
-- `PayPal-Request-Id` (= `idempotencyKey`) is at most 108 characters; longer
-  throws before any request. A create without a key sends the core's UUID.
+- `PayPal-Request-Id` (= `idempotencyKey`) is at most 108 characters on order
+  create/capture (Orders v2); longer throws before any request. Refund
+  (Payments v2, 10000) takes any core key (255). A create without a key sends the core's UUID.
 - `retrievePayment()` accepts `order` and `capture` references.
 - `capturedAmount`: gross captured amount, refunds never reduce it. Capture
   COMPLETED/PARTIALLY_REFUNDED/REFUNDED → its amount; PENDING/DECLINED/FAILED

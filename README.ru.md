@@ -175,9 +175,10 @@ $processor = PayPalWebhookProcessorFactory::create(
 
 ### Идемпотентность, таймауты и ретраи
 
-- `PayPal-Request-Id` несёт `idempotencyKey` запроса. PayPal принимает не более
-  **108 символов**; более длинный ключ отвергается `InvalidArgumentException` до
-  запроса (ядро допускает 255). PayPal хранит request id около 6 часов, а не 24,
+- `PayPal-Request-Id` несёт `idempotencyKey` запроса. Orders v2 (создание и
+  capture заказа) принимает не более **108 символов**; более длинный ключ
+  отвергается `InvalidArgumentException` до запроса (ядро допускает 255).
+  Refund (Payments v2, до 10000) принимает любой ключ ядра. PayPal хранит request id около 6 часов, а не 24,
   как Stripe: ретрай позже повторит операцию.
 - `CreatePaymentRequest` без ключа получает от ядра UUID из 36 символов, и
   адаптер его шлёт. Capture и refund шлют `PayPal-Request-Id`, только если ключ
