@@ -164,6 +164,10 @@ the capture: an eCheck still in review or a declined capture sits inside a
 A refunded capture is still a payment that succeeded; the refund is its own
 resource.
 
+Order create and capture send `Prefer: return=representation`. PayPal's default
+(`return=minimal`) answers with the id, status and links only, without the
+purchase unit, `create_time` or captures the adapter maps.
+
 ## Security
 
 Credentials and OAuth tokens remain in headers. Durable events retain only

@@ -108,6 +108,7 @@ final readonly class PayPalGateway implements PaymentGatewayInterface, CaptureGa
                 'purchase_units' => [$unit],
             ],
             idempotencyKey: $request->idempotencyKey,
+            fullRepresentation: true,
         );
 
         return $this->mapper->orderAttempt(payload: $payload, operationId: $request->operationId, requestInfo: $info);
@@ -129,7 +130,7 @@ final readonly class PayPalGateway implements PaymentGatewayInterface, CaptureGa
         if ($request->amount instanceof Money) {
             throw new \InvalidArgumentException("PayPal order capture does not support a partial amount");
         }
-        [$payload, $info] = $this->send(method: 'POST', path: '/v2/checkout/orders/' . $request->payment->id . '/capture', idempotencyKey: $request->idempotencyKey);
+        [$payload, $info] = $this->send(method: 'POST', path: '/v2/checkout/orders/' . $request->payment->id . '/capture', idempotencyKey: $request->idempotencyKey, fullRepresentation: true);
 
         return $this->mapper->capturedOrderAttempt(payload: $payload, operationId: $request->operationId, requestInfo: $info);
     }
@@ -160,14 +161,24 @@ final readonly class PayPalGateway implements PaymentGatewayInterface, CaptureGa
     }
 
     /**
+     * `$fullRepresentation` sends `Prefer: return=representation`. Without it
+     * PayPal answers order create and capture with `return=minimal` — id,
+     * status and links only (paypal-rest-api-specifications,
+     * checkout_orders_v2.json, parameter `Prefer`) — and the mappers, which
+     * need the purchase unit, `create_time` and the captures, would refuse an
+     * order PayPal has already created or captured.
+     *
      * @param array<string, mixed> $data
      * @return array{array<string, mixed>, ProviderRequestInfo}
      */
-    private function send(string $method, string $path, array $data = [], ?string $idempotencyKey = null): array
+    private function send(string $method, string $path, array $data = [], ?string $idempotencyKey = null, bool $fullRepresentation = false): array
     {
         $auth = $this->accessTokenProvider->authentication();
         if ($idempotencyKey !== null) {
             $auth = AuthContext::fromHeaders(headers: $auth->headers() + ['PayPal-Request-Id' => $idempotencyKey]);
+        }
+        if ($fullRepresentation) {
+            $auth = AuthContext::fromHeaders(headers: $auth->headers() + ['Prefer' => 'return=representation']);
         }
         $request = $this->requestBuilder->build(method: $method, uri: $this->config->apiBaseUri . $path, data: $data, auth: $auth);
         $response = $this->transport->send(request: $request);

@@ -159,6 +159,41 @@ final class PayPalSemanticsTest
         ));
     }
 
+    /**
+     * The default `Prefer: return=minimal` answer carries only id, status and
+     * links (checkout_orders_v2.json, parameter `Prefer`); the order mapper
+     * needs the purchase unit and `create_time`, and capture needs the
+     * captures. Without the header the order was created at PayPal and the
+     * caller got a MalformedResponseException instead of the approve link.
+     */
+    public function asksForTheFullRepresentationOnCreateAndCapture(): void
+    {
+        $transport = $this->transportReturning(
+            new Response(status: 201, body: $this->completedOrder(captures: null, status: 'PAYER_ACTION_REQUIRED')),
+            new Response(status: 201, body: $this->completedOrder(captures: '[{"id":"CAPTURE_1","status":"COMPLETED","amount":{"currency_code":"USD","value":"25.99"},"create_time":"2026-08-04T10:01:00Z"}]')),
+            new Response(status: 200, body: $this->completedOrder(captures: null)),
+        );
+        $gateway = $this->gateway(transport: $transport);
+        $gateway->createPayment(request: $this->createRequest(captureMethod: CaptureMethod::Automatic));
+        $gateway->capturePayment(request: new CapturePaymentRequest(
+            operationId: new OperationId(value: 'capture-1'),
+            payment: new PaymentReference(provider: $gateway->provider(), id: 'ORDER_1', kind: 'order'),
+            idempotencyKey: 'capture-key',
+        ));
+        $gateway->retrievePayment(request: new RetrievePaymentRequest(
+            operationId: new OperationId(value: 'retrieve-1'),
+            payment: new PaymentReference(provider: $gateway->provider(), id: 'ORDER_1', kind: 'order'),
+        ));
+
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 3);
+        [$create, $capture, $retrieve] = $sent->all();
+        Assert::same($create->getHeaderLine('Prefer'), 'return=representation');
+        Assert::same($capture->getHeaderLine('Prefer'), 'return=representation');
+        Assert::same($capture->getHeaderLine('PayPal-Request-Id'), 'capture-key');
+        Assert::false($retrieve->hasHeader('Prefer'));
+    }
+
     public function doesNotRecognizeRefundedCaptureWithoutARefundIdentity(): void
     {
         Assert::null((new PayPalWebhookEventRecognizer())->recognize(

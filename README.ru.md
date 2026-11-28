@@ -162,6 +162,10 @@ capture, а `rawStatus` несёт статус этого capture:
 
 Возвращённый capture — всё равно успешный платёж; рефанд — отдельный ресурс.
 
+Создание и capture заказа отправляют `Prefer: return=representation`. Ответ
+PayPal по умолчанию (`return=minimal`) несёт только id, статус и ссылки — без
+purchase unit, `create_time` и captures, которые маппит адаптер.
+
 ## Безопасность
 
 Credentials и OAuth-токены остаются в заголовках. В durable event попадают

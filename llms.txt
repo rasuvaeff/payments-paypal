@@ -27,6 +27,8 @@ Install: `composer require rasuvaeff/payments-paypal`
   `DECLINED`/`FAILED` → `Failed`; no capture shown → `Processing`, never
   `Succeeded`. Other order statuses: `PAYER_ACTION_REQUIRED` → `RequiresAction`,
   `APPROVED` → `RequiresCapture`, `VOIDED` → `Canceled`, unknown → `Pending`.
+- Order create and capture send `Prefer: return=representation`; the default
+  `return=minimal` answer lacks the purchase unit, `create_time` and captures.
 
 ## API
 
