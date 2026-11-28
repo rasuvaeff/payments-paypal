@@ -12,7 +12,10 @@
     // test run would execute it. A timing-sensitive benchmark fails under host load and aborts
     // the whole mutation run (result, 2026-11-03). Benchmarks mutate nothing and kill nothing.
     "testFrameworkOptions": "--suite=Unit",
-    "minMsi": 85,
+    // Measured 2026-11-28 with --with-uncovered, pcov, zend.assertions=-1:
+    // overall MSI 91.96% (32 escaped, 27 not covered). Gate 90 keeps a ~2 pp
+    // margin over the measured value; raise it as the escapes are killed.
+    "minMsi": 90,
     "mutators": {
         "@default": true,
         // Constructor/method parameter declarations with a default value
