@@ -34,6 +34,7 @@ final readonly class PayPalWebhookProcessorFactory
         WebhookEventStoreInterface $eventStore,
         WebhookEventAcceptanceInterface $eventAcceptance,
         ?PayPalGatewayConfig $config = null,
+        ?int $maximumTransmissionAgeSeconds = null,
     ): WebhookProcessor {
         $config ??= new PayPalGatewayConfig();
         $decoder = new PayPalResponseDecoder();
@@ -48,6 +49,8 @@ final readonly class PayPalWebhookProcessorFactory
                     responseDecoder: $decoder,
                     config: $config,
                 ),
+                clock: $clock,
+                maximumTransmissionAgeSeconds: $maximumTransmissionAgeSeconds,
             ),
             eventTypeExtractor: new PayPalWebhookEventTypeExtractor(),
             eventRecognizer: new PayPalWebhookEventRecognizer(),

@@ -146,9 +146,15 @@ pending (eCheck) reports its failure. PayPal publishes no example of the
 refuses anything else as `MalformedResponseException` naming the chargeback —
 reconcile such an event with `retrievePayment()` on the capture.
 `CHECKOUT.ORDER.COMPLETED` is mapped too, but PayPal sends it to marketplaces
-and platforms only. PayPal's signature does not expire and the adapter does not
-check `PayPal-Transmission-Time`, so replay protection rests on the event store:
-keep event ids at least as long as PayPal retries (3 days).
+and platforms only. PayPal's signature does not expire, so replay protection
+rests on the event store: keep event ids at least as long as PayPal retries
+(3 days). An opt-in freshness window adds a second line —
+`PayPalWebhookProcessorFactory::create(..., maximumTransmissionAgeSeconds: 900)`
+(or `new PayPalWebhookValidator(verifier: ..., clock: ..., maximumTransmissionAgeSeconds: 900)`)
+refuses a delivery whose `PayPal-Transmission-Time` is further than that from
+the clock, before the verification call. It is off by default because PayPal
+does not document whether a retried delivery carries a fresh transmission
+time; turn it on only after checking that against your own deliveries.
 
 ### Currencies and amounts
 

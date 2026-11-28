@@ -11,6 +11,7 @@ use Psr\Http\Message\RequestInterface;
 use Rasuvaeff\Payments\ObservedPaymentEvent;
 use Rasuvaeff\Payments\PaymentProvider;
 use Rasuvaeff\Payments\ProcessedWebhook;
+use Rasuvaeff\Payments\WebhookValidationFailed;
 use Rasuvaeff\Payments\WebhookAcknowledgementPolicy;
 use Rasuvaeff\Payments\WebhookClaimToken;
 use Rasuvaeff\Payments\WebhookEventAcceptanceInterface;
@@ -64,6 +65,36 @@ final class PayPalWebhookProcessorFactoryTest
         Assert::same($queue->accepted?->providerEventId, 'WH_EVENT_1');
         Assert::same((string) $request->getUri(), 'https://api-m.paypal.com/v1/notifications/verify-webhook-signature');
         Assert::same($request->getHeaderLine('Authorization'), 'Bearer test-access-token');
+    }
+
+    /**
+     * The opt-in transmission window reaches the validator: two minutes after
+     * the transmission a 60-second window refuses the delivery without a
+     * verification call, a 300-second one lets it through.
+     */
+    public function passesTheOptInTransmissionWindowToTheValidator(): void
+    {
+        foreach ([60 => false, 300 => true] as $window => $accepted) {
+            $client = Understudy::for(ClientInterface::class);
+            when(fn() => $client->sendRequest(Arg::any()))->returns(new Response(status: 200, body: '{"verification_status":"SUCCESS"}'));
+            $factory = new Psr17Factory();
+            $processor = PayPalWebhookProcessorFactory::create(
+                webhookId: 'WH_ID_1',
+                accessTokenProvider: new FixedTokenProvider(),
+                client: $client,
+                requestFactory: $factory,
+                clock: new FixedClock(),
+                eventStore: new InMemoryEventStore(),
+                eventAcceptance: new QueuedAcceptance(queue: new RecordingQueue()),
+                maximumTransmissionAgeSeconds: $window,
+            );
+
+            $result = $processor->process(input: $this->input());
+
+            Assert::same($result instanceof ProcessedWebhook, $accepted);
+            Assert::same($result instanceof WebhookValidationFailed, !$accepted);
+            verify(fn() => $client->sendRequest(Arg::any()), times: $accepted ? 1 : 0);
+        }
     }
 
     public function honorsThePassedConfiguration(): void

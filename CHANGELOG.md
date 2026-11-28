@@ -33,7 +33,8 @@ contract suite comes from `rasuvaeff/payments-testing` `^0.2` (dev).
   `PAYMENT.CAPTURE.DECLINED` (and the v1 `DENIED`), `PAYMENT.CAPTURE.REFUNDED`,
   `PAYMENT.CAPTURE.REVERSED`, `PAYMENT.REFUND.PENDING` and
   `PAYMENT.REFUND.FAILED`; the refund events map to refund observations of the
-  linked capture.
+  linked capture. An opt-in `maximumTransmissionAgeSeconds` window refuses a
+  stale `PayPal-Transmission-Time` before the verification call.
 - `PayPalGatewayFactory::create()`, `::withCachedOAuth()`,
   `::withSharedCachedOAuth()` and `PayPalWebhookProcessorFactory::create()`:
   the default compositions from PSR implementations; the event store and

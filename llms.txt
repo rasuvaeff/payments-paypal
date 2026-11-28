@@ -24,6 +24,10 @@ Install: `composer require rasuvaeff/payments-paypal`
   `MalformedResponseException` naming the chargeback (shape unverified).
 - Mappers wrap value-object errors into `MalformedResponseException`.
 - `PayPalCredentials` refuses ":" in the client id.
+- Replay protection rests on the event store (keep event ids >= 3 days).
+  Opt-in: `maximumTransmissionAgeSeconds` (+ clock) on `PayPalWebhookValidator`
+  / `PayPalWebhookProcessorFactory::create()` refuses a stale
+  `PayPal-Transmission-Time` before verification; off by default.
 - Production webhooks require `PayPalApiWebhookVerifier` and exact raw body
   bytes. The verifier forwards the received body VERBATIM into `webhook_event`
   (via `RawJsonRequestBuilderInterface::buildRawJson()`), never a

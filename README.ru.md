@@ -145,9 +145,15 @@ $processor = PayPalWebhookProcessorFactory::create(
 `MalformedResponseException` с упоминанием чарджбэка — сверяйте такое событие
 через `retrievePayment()` по capture. `CHECKOUT.ORDER.COMPLETED` тоже
 маппится, но PayPal шлёт его только маркетплейсам и платформам. Подпись PayPal
-не истекает, а `PayPal-Transmission-Time` адаптер не проверяет, поэтому защита
-от replay держится на event store: храните id событий не меньше, чем PayPal
-повторяет доставку (3 дня).
+не истекает, поэтому защита от replay держится на event store: храните id
+событий не меньше, чем PayPal повторяет доставку (3 дня). Окно свежести —
+вторая линия по желанию:
+`PayPalWebhookProcessorFactory::create(..., maximumTransmissionAgeSeconds: 900)`
+(или `new PayPalWebhookValidator(verifier: ..., clock: ..., maximumTransmissionAgeSeconds: 900)`)
+отвергает доставку, чей `PayPal-Transmission-Time` дальше этого от часов, ещё
+до запроса верификации. По умолчанию окно выключено: PayPal не документирует,
+приходит ли повторная доставка со свежим временем передачи; включайте его,
+только проверив это на своих доставках.
 
 ### Валюты и суммы
 

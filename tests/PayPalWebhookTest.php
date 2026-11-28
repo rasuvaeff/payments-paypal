@@ -27,6 +27,10 @@ use Rasuvaeff\PaymentsPayPal\PayPalWebhookEventTypeExtractor;
 use Rasuvaeff\PaymentsPayPal\PayPalWebhookPayloadMapper;
 use Rasuvaeff\PaymentsPayPal\PayPalWebhookValidator;
 use Rasuvaeff\PaymentsPayPal\PayPalWebhookVerifierInterface;
+use Rasuvaeff\PropertyTesting\ArbitraryInterface;
+use Rasuvaeff\PropertyTesting\Classify;
+use Rasuvaeff\PropertyTesting\Gen;
+use Rasuvaeff\PropertyTesting\Property;
 use Rasuvaeff\Understudy\Arg;
 use Rasuvaeff\Understudy\Understudy;
 use Testo\Assert;
@@ -573,6 +577,122 @@ final class PayPalWebhookTest
         Expect::exception(MalformedResponseException::class)
             ->withMessage('PayPal response contains a value the payment contract rejects: Observed raw status must not exceed 255 bytes');
         (new PayPalWebhookPayloadMapper())->map(input: $this->input(body: $body), type: $type);
+    }
+
+    /**
+     * Opt-in freshness window on `PayPal-Transmission-Time`: a delivery whose
+     * transmission is older (or newer) than the window is refused before the
+     * network verification call. Off by default: PayPal does not document
+     * whether a retry carries a fresh transmission time.
+     */
+    #[Property(runs: 200)]
+    public function refusesATransmissionOutsideTheOptInWindowBeforeVerifying(int $offsetSeconds): void
+    {
+        $fresh = abs($offsetSeconds) <= 300;
+        Classify::cover($fresh, 'inside the window', 20.0);
+        Classify::cover(!$fresh, 'outside the window', 20.0);
+        $verifier = Understudy::for(PayPalWebhookVerifierInterface::class);
+        when(fn() => $verifier->verify(Arg::any()))->returns(true);
+        $now = new \DateTimeImmutable('2026-08-04T10:01:00Z');
+        $validator = new PayPalWebhookValidator(
+            verifier: $verifier,
+            clock: new FixedClock(now: $now),
+            maximumTransmissionAgeSeconds: 300,
+        );
+
+        $result = $validator->validate(input: $this->inputAt(transmissionTime: $now->modify(sprintf('%+d seconds', $offsetSeconds))->format(\DATE_ATOM)));
+
+        if ($fresh) {
+            Assert::instanceOf($result, ValidWebhook::class);
+            verify(fn() => $verifier->verify(Arg::any()), times: 1);
+
+            return;
+        }
+
+        Assert::instanceOf($result, InvalidWebhook::class);
+        Assert::same($result->reason, 'PayPal webhook transmission time is outside the allowed window');
+        verify(fn() => $verifier->verify(Arg::any()), times: 0);
+    }
+
+    /** @return array<string, ArbitraryInterface> */
+    public static function refusesATransmissionOutsideTheOptInWindowBeforeVerifyingGenerators(): array
+    {
+        return ['offsetSeconds' => Gen::intBetween(-1_000, 1_000)];
+    }
+
+    /** @return iterable<string, array{int}> */
+    public static function refusesATransmissionOutsideTheOptInWindowBeforeVerifyingExamples(): iterable
+    {
+        yield 'exactly the window, past' => [-300];
+        yield 'exactly the window, future' => [300];
+        yield 'one second past the window' => [-301];
+        yield 'one second ahead of the window' => [301];
+    }
+
+    #[DataProvider('unreadableTransmissionTimeProvider')]
+    public function refusesAnUnreadableTransmissionTimeWhenTheWindowIsOn(?string $time): void
+    {
+        $verifier = Understudy::for(PayPalWebhookVerifierInterface::class);
+        $validator = new PayPalWebhookValidator(verifier: $verifier, clock: new FixedClock(), maximumTransmissionAgeSeconds: 300);
+
+        $result = $validator->validate(input: $this->inputAt(transmissionTime: $time));
+
+        Assert::instanceOf($result, InvalidWebhook::class);
+        Assert::same($result->reason, 'PayPal-Transmission-Time header is missing or unreadable');
+        verify(fn() => $verifier->verify(Arg::any()), times: 0);
+    }
+
+    /** @return iterable<string, array{?string}> */
+    public static function unreadableTransmissionTimeProvider(): iterable
+    {
+        yield 'missing' => [null];
+        yield 'not a date' => ['yesterday-ish'];
+        yield 'empty' => [''];
+    }
+
+    public function ignoresTheTransmissionTimeByDefault(): void
+    {
+        $verifier = Understudy::for(PayPalWebhookVerifierInterface::class);
+        when(fn() => $verifier->verify(Arg::any()))->returns(true);
+
+        Assert::instanceOf(
+            (new PayPalWebhookValidator(verifier: $verifier))->validate(input: $this->inputAt(transmissionTime: '2001-01-01T00:00:00Z')),
+            ValidWebhook::class,
+        );
+    }
+
+    #[DataProvider('invalidWindowProvider')]
+    public function refusesAWindowWithoutAClockOrBelowOneSecond(?int $seconds, bool $clock, string $message): void
+    {
+        Expect::exception(\InvalidArgumentException::class)->withMessage($message);
+        new PayPalWebhookValidator(
+            verifier: Understudy::for(PayPalWebhookVerifierInterface::class),
+            clock: $clock ? new FixedClock() : null,
+            maximumTransmissionAgeSeconds: $seconds,
+        );
+    }
+
+    /** @return iterable<string, array{?int, bool, string}> */
+    public static function invalidWindowProvider(): iterable
+    {
+        yield 'zero' => [0, true, 'PayPal webhook transmission window must be between 1 and 259200 seconds'];
+        yield 'over three days' => [259_201, true, 'PayPal webhook transmission window must be between 1 and 259200 seconds'];
+        yield 'window without clock' => [300, false, 'PayPal webhook transmission window needs a clock'];
+    }
+
+    private function inputAt(?string $transmissionTime): WebhookInput
+    {
+        $headers = [
+            'PayPal-Auth-Algo' => 'SHA256withRSA',
+            'PayPal-Cert-Url' => 'https://api.paypal.com/cert.pem',
+            'PayPal-Transmission-Id' => 'transmission-1',
+            'PayPal-Transmission-Sig' => 'signature-1',
+        ];
+        if ($transmissionTime !== null) {
+            $headers['PayPal-Transmission-Time'] = $transmissionTime;
+        }
+
+        return new WebhookInput(rawBody: Fixture::read(name: 'webhook-capture-completed'), provider: new PaymentProvider(value: 'paypal'), headers: $headers);
     }
 
     private function input(?string $body = null): WebhookInput
