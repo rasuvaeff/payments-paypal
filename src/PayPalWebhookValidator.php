@@ -102,7 +102,7 @@ final readonly class PayPalWebhookValidator implements WebhookValidatorInterface
             $sent = null;
         }
 
-        if ($sent === null) {
+        if (!$sent instanceof \DateTimeImmutable) {
             return new InvalidWebhook(reason: 'PayPal-Transmission-Time header is missing or unreadable');
         }
 

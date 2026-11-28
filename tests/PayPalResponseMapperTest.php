@@ -42,10 +42,10 @@ final class PayPalResponseMapperTest
         };
     }
 
-    private static function capturedAs(?Money $captured, ?int $minorUnits): bool
+    private function capturedAs(?Money $captured, ?int $minorUnits): bool
     {
         return $minorUnits === null
-            ? $captured === null
+            ? !$captured instanceof \Rasuvaeff\Payments\Money
             : $captured?->equals(new Money(minorUnits: $minorUnits, currency: 'USD')) ?? false;
     }
 
@@ -81,7 +81,7 @@ final class PayPalResponseMapperTest
         Assert::same($attempt->state, $expected ?? PaymentState::Pending);
         Assert::same($attempt->rawStatus, $status);
         Assert::same($attempt->failure instanceof \Rasuvaeff\Payments\PaymentFailure, $expected === PaymentState::Failed);
-        Assert::true(self::capturedAs($attempt->capturedAmount, self::expectedCapturedMinorUnits(status: $status)));
+        Assert::true($this->capturedAs($attempt->capturedAmount, self::expectedCapturedMinorUnits(status: $status)));
 
         if ($attempt->state === PaymentState::Succeeded) {
             Assert::true($attempt->capturedAmount?->equals($attempt->amount) ?? false);
@@ -132,10 +132,7 @@ final class PayPalResponseMapperTest
 
         if ($completed) {
             Assert::same($attempt->state === PaymentState::Succeeded, in_array($captureStatus, self::SUCCEEDED, strict: true));
-            Assert::true(self::capturedAs(
-                $attempt->capturedAmount,
-                $captureStatus === null ? null : self::expectedCapturedMinorUnits(status: $captureStatus),
-            ));
+            Assert::true($this->capturedAs($attempt->capturedAmount, $captureStatus === null ? null : self::expectedCapturedMinorUnits(status: $captureStatus)));
         } else {
             Assert::true($attempt->capturedAmount?->equals(new Money(minorUnits: 0, currency: 'USD')) ?? false);
         }
