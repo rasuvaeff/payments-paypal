@@ -70,6 +70,11 @@
         },
         "sort-packages": true
     },
+    "extra": {
+        "skills": {
+            "source": "resources/skills"
+        }
+    },
     "scripts": {
         "bc-check": "sh -c 'git config --global --add safe.directory /app 2>/dev/null || true; if [ \"$#\" -eq 0 ]; then LATEST=$(git describe --tags --abbrev=0 2>/dev/null || true); if [ -z \"$LATEST\" ]; then echo \"No previous tag - skipping BC check\"; exit 0; fi; set -- --from=\"$LATEST\"; fi; CODE=0; OUTPUT=$(roave-backward-compatibility-check \"$@\" 2>&1) || CODE=$?; printf \"%s\\n\" \"$OUTPUT\"; if [ \"$CODE\" -eq 3 ]; then TOTAL=$(printf \"%s\\n\" \"$OUTPUT\" | { grep -cE \"^\\[BC\\] \" || true; }); SKIPPED=$(printf \"%s\\n\" \"$OUTPUT\" | { grep -cE \"^\\[BC\\] SKIPPED:\" || true; }); if [ \"$TOTAL\" -gt 0 ] && [ \"$TOTAL\" -eq \"$SKIPPED\" ]; then echo \"All $TOTAL finding(s) are roave/better-reflection SKIPPED entries (a static-analysis limitation, not a detected break); treating as pass.\"; exit 0; fi; fi; exit \"$CODE\"' --",
         "bench": "testo --suite=Benchmarks -vv",
