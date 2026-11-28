@@ -95,6 +95,8 @@ final class PayPalResponseMapperTest
         yield 'refunded keeps its gross amount' => ['REFUNDED'];
         yield 'pending has taken nothing' => ['PENDING'];
         yield 'declined has taken nothing' => ['DECLINED'];
+        yield 'denied (v1 name) has taken nothing' => ['DENIED'];
+        yield 'failed has taken nothing' => ['FAILED'];
         yield 'undocumented does not say' => ['ON_HOLD'];
     }
 
