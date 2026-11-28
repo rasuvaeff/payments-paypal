@@ -58,8 +58,36 @@ final readonly class PayPalWebhookPayloadMapper implements WebhookPayloadMapperI
     {
         $orderId = $this->id(value: PayPalPayload::string(payload: $resource, key: 'id'), name: 'PayPal order id');
         $status = PayPalPayload::string(payload: $resource, key: 'status');
+        $captureStatus = $status === PayPalResponseMapper::ORDER_COMPLETED ? $this->completedOrderCaptureStatus(order: $resource) : null;
 
-        return new ObservedPaymentEvent(providerEventId: $id, type: $type, payment: new PaymentReference(provider: PayPalProvider::get(), id: $orderId, kind: 'order'), state: PayPalResponseMapper::paymentState(status: $status), rawStatus: $status, occurredAt: $occurredAt);
+        return new ObservedPaymentEvent(providerEventId: $id, type: $type, payment: new PaymentReference(provider: PayPalProvider::get(), id: $orderId, kind: 'order'), state: PayPalResponseMapper::orderState(status: $status, captureStatus: $captureStatus), rawStatus: $captureStatus ?? $status, occurredAt: $occurredAt);
+    }
+
+    /**
+     * A completed order takes the state of its capture (see
+     * {@see PayPalResponseMapper::orderState()}). The event resource may omit
+     * the purchase units; the order then stays `Processing` until a capture
+     * event or a re-fetch says more.
+     *
+     * @param array<string, mixed> $order
+     */
+    private function completedOrderCaptureStatus(array $order): ?string
+    {
+        if (!isset($order['purchase_units'])) {
+            return null;
+        }
+
+        $units = PayPalPayload::objectList(payload: $order, key: 'purchase_units');
+
+        if (count($units) !== 1) {
+            throw new MalformedResponseException(
+                'PayPal order carries ' . count($units) . ' purchase units; only a single purchase unit is supported',
+            );
+        }
+
+        $capture = PayPalResponseMapper::completedOrderCapture(unit: $units[0]);
+
+        return $capture === null ? null : PayPalPayload::string(payload: $capture, key: 'status');
     }
 
     /**

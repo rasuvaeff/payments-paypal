@@ -141,6 +141,27 @@ $processor = PayPalWebhookProcessorFactory::create(
 Заказы, которые создаёт этот пакет, всегда несут ровно одну unit, так что отказ
 проявится только на заказах, собранных где-то ещё, или захваченных по частям.
 
+### Статусы заказа и capture
+
+PayPal помечает заказ `COMPLETED`, как только он захвачен, что бы ни случилось с
+capture: eCheck на проверке или отклонённый capture лежат внутри заказа в
+статусе `COMPLETED`. Поэтому завершённый заказ — из `retrievePayment()` или
+вебхука `CHECKOUT.ORDER.COMPLETED` — получает состояние своего единственного
+capture, а `rawStatus` несёт статус этого capture:
+
+| Статус | `PaymentState` |
+|---|---|
+| заказ `PAYER_ACTION_REQUIRED` | `RequiresAction` |
+| заказ `APPROVED` | `RequiresCapture` |
+| заказ `VOIDED` | `Canceled` |
+| заказ `COMPLETED`, capture `COMPLETED` / `PARTIALLY_REFUNDED` / `REFUNDED` | `Succeeded` |
+| заказ `COMPLETED`, capture `PENDING` | `Processing` |
+| заказ `COMPLETED`, capture `DECLINED` / `FAILED` | `Failed` (с `failure`) |
+| заказ `COMPLETED` без capture в ответе или событии | `Processing` |
+| всё остальное | `Pending` |
+
+Возвращённый capture — всё равно успешный платёж; рефанд — отдельный ресурс.
+
 ## Безопасность
 
 Credentials и OAuth-токены остаются в заголовках. В durable event попадают

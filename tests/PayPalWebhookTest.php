@@ -61,6 +61,50 @@ final class PayPalWebhookTest
         Assert::same($event->state, PaymentState::Succeeded);
     }
 
+    /**
+     * `CHECKOUT.ORDER.COMPLETED` carries the order, whose status says only
+     * that it was captured; the capture inside decides (see
+     * PayPalSemanticsTest::derivesACompletedOrderStateFromItsCapture).
+     */
+    #[DataProvider('completedOrderWebhookProvider')]
+    public function derivesACompletedOrderWebhookStateFromItsCapture(string $purchaseUnits, PaymentState $state, string $rawStatus): void
+    {
+        $type = new ProviderEventType(provider: new PaymentProvider(value: 'paypal'), name: 'CHECKOUT.ORDER.COMPLETED');
+        $event = (new PayPalWebhookPayloadMapper())->map(
+            input: $this->input(body: '{"id":"WH_EVENT_1","event_type":"CHECKOUT.ORDER.COMPLETED","create_time":"2026-08-04T10:01:00Z","resource":{"id":"ORDER_1","status":"COMPLETED"' . $purchaseUnits . '}}'),
+            type: $type,
+        );
+
+        Assert::same($event->state, $state);
+        Assert::same($event->rawStatus, $rawStatus);
+        Assert::same($event->payment->id, 'ORDER_1');
+        Assert::same($event->payment->kind, 'order');
+    }
+
+    /** @return iterable<string, array{string, PaymentState, string}> */
+    public static function completedOrderWebhookProvider(): iterable
+    {
+        $unit = static fn(string $status): string => ',"purchase_units":[{"payments":{"captures":[{"id":"CAPTURE_1","status":"' . $status . '"}]}}]';
+
+        yield 'capture pending' => [$unit('PENDING'), PaymentState::Processing, 'PENDING'];
+        yield 'capture declined' => [$unit('DECLINED'), PaymentState::Failed, 'DECLINED'];
+        yield 'capture completed' => [$unit('COMPLETED'), PaymentState::Succeeded, 'COMPLETED'];
+        yield 'no purchase units' => ['', PaymentState::Processing, 'COMPLETED'];
+        yield 'no payments yet' => [',"purchase_units":[{"reference_id":"default"}]', PaymentState::Processing, 'COMPLETED'];
+    }
+
+    public function keepsAnApprovedOrderWebhookOnTheOrderStatus(): void
+    {
+        $type = new ProviderEventType(provider: new PaymentProvider(value: 'paypal'), name: 'CHECKOUT.ORDER.APPROVED');
+        $event = (new PayPalWebhookPayloadMapper())->map(
+            input: $this->input(body: '{"id":"WH_EVENT_1","event_type":"CHECKOUT.ORDER.APPROVED","create_time":"2026-08-04T10:01:00Z","resource":{"id":"ORDER_1","status":"APPROVED"}}'),
+            type: $type,
+        );
+
+        Assert::same($event->state, PaymentState::RequiresCapture);
+        Assert::same($event->rawStatus, 'APPROVED');
+    }
+
     public function networkVerifierSendsTheOfficialVerificationShape(): void
     {
         $factory = new Psr17Factory();

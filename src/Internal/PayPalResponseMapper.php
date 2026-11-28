@@ -21,6 +21,8 @@ use Rasuvaeff\Payments\RefundState;
 /** @internal */
 final readonly class PayPalResponseMapper
 {
+    public const string ORDER_COMPLETED = 'COMPLETED';
+
     /**
      * Returns the order's only purchase unit.
      *
@@ -61,18 +63,21 @@ final readonly class PayPalResponseMapper
         $unit = self::singlePurchaseUnit(payload: $payload);
         $amount = PayPalMoney::decode(payload: PayPalPayload::object(payload: $unit, key: 'amount'));
         [$createdAt, $updatedAt] = $this->times(payload: $payload, receivedAt: $requestInfo->receivedAt);
+        $capture = $status === self::ORDER_COMPLETED ? self::completedOrderCapture(unit: $unit) : null;
+        $source = $capture ?? $payload;
+        $rawStatus = $capture === null ? $status : PayPalPayload::string(payload: $capture, key: 'status');
 
         return new PaymentAttempt(
             operationId: $operationId,
             provider: PayPalProvider::get(),
             payment: new PaymentReference(provider: PayPalProvider::get(), id: $id, kind: 'order'),
             amount: $amount,
-            state: self::paymentState(status: $status),
-            rawStatus: $status,
+            state: self::orderState(status: $status, captureStatus: $capture === null ? null : $rawStatus),
+            rawStatus: $rawStatus,
             createdAt: $createdAt,
             updatedAt: $updatedAt,
             requestInfo: $requestInfo,
-            failure: $this->failure(payload: $payload, status: $status),
+            failure: $this->failure(payload: $source, status: $rawStatus),
             nextAction: $this->approvalLink(payload: $payload),
         );
     }
@@ -161,17 +166,75 @@ final readonly class PayPalResponseMapper
         return new ProviderRequestInfo(receivedAt: $receivedAt, requestId: $requestId !== '' ? $requestId : null, retryAfterSeconds: is_int($retryAfter) && $retryAfter >= 0 ? $retryAfter : null);
     }
 
+    /**
+     * Maps an order or capture status. Capture `REFUNDED` and
+     * `PARTIALLY_REFUNDED` are a payment that succeeded — the refund is a
+     * separate resource — and capture `FAILED` is terminal; all three fell to
+     * `Pending` before, which also made a completed order whose capture was
+     * refunded look unpaid once its state comes from the capture.
+     */
     public static function paymentState(string $status): PaymentState
     {
         return match ($status) {
             'PAYER_ACTION_REQUIRED' => PaymentState::RequiresAction,
             'APPROVED' => PaymentState::RequiresCapture,
-            'COMPLETED' => PaymentState::Succeeded,
-            'DECLINED', 'DENIED' => PaymentState::Failed,
+            'COMPLETED', 'PARTIALLY_REFUNDED', 'REFUNDED' => PaymentState::Succeeded,
+            'DECLINED', 'DENIED', 'FAILED' => PaymentState::Failed,
             'VOIDED' => PaymentState::Canceled,
             'PENDING' => PaymentState::Processing,
             default => PaymentState::Pending,
         };
+    }
+
+    /**
+     * An order is `COMPLETED` once it is captured, whatever became of the
+     * capture: `order_status` has no pending or declined value — those live
+     * in `purchase_units[].payments.captures[].status` (PayPal
+     * paypal-rest-api-specifications, checkout_orders_v2.json, schemas
+     * `order_status` and `capture_status`). So a completed order takes the
+     * state of its capture, and one that does not show its capture is
+     * `Processing`, never `Succeeded`: an eCheck in review or a declined
+     * capture must not read as paid.
+     */
+    public static function orderState(string $status, ?string $captureStatus): PaymentState
+    {
+        if ($status !== self::ORDER_COMPLETED) {
+            return self::paymentState(status: $status);
+        }
+
+        return $captureStatus === null ? PaymentState::Processing : self::paymentState(status: $captureStatus);
+    }
+
+    /**
+     * Returns the only capture of a completed order's purchase unit, or null
+     * when the unit shows none. Several captures are refused for the same
+     * reason several purchase units are: picking one would misreport the
+     * payment.
+     *
+     * @param array<string, mixed> $unit
+     * @return array<string, mixed>|null
+     */
+    public static function completedOrderCapture(array $unit): ?array
+    {
+        if (!isset($unit['payments'])) {
+            return null;
+        }
+
+        $payments = PayPalPayload::object(payload: $unit, key: 'payments');
+
+        if (!isset($payments['captures'])) {
+            return null;
+        }
+
+        $captures = PayPalPayload::objectList(payload: $payments, key: 'captures');
+
+        if (count($captures) > 1) {
+            throw new MalformedResponseException(
+                'PayPal order carries ' . count($captures) . ' captures; only a single capture per order is supported',
+            );
+        }
+
+        return $captures[0] ?? null;
     }
 
     public static function refundState(string $status): RefundState

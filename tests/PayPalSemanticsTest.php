@@ -11,6 +11,7 @@ use Rasuvaeff\Payments\CaptureMethod;
 use Rasuvaeff\Payments\CapturePaymentRequest;
 use Rasuvaeff\Payments\CreatePaymentRequest;
 use Rasuvaeff\Payments\JsonRequestBuilder;
+use Rasuvaeff\Payments\MalformedResponseException;
 use Rasuvaeff\Payments\Money;
 use Rasuvaeff\Payments\OperationId;
 use Rasuvaeff\Payments\PaymentMethodReference;
@@ -25,6 +26,7 @@ use Rasuvaeff\Understudy\Arg;
 use Rasuvaeff\Understudy\Understudy;
 use Testo\Assert;
 use Testo\Codecov\Covers;
+use Testo\Data\DataProvider;
 use Testo\Expect;
 use Testo\Test;
 
@@ -89,6 +91,74 @@ final class PayPalSemanticsTest
         Assert::same($attempt->state, PaymentState::RequiresCapture);
     }
 
+    /**
+     * An order is `COMPLETED` once it is captured, whatever became of the
+     * capture: PayPal's `order_status` has no pending or declined value, they
+     * live in `purchase_units[].payments.captures[].status`
+     * (paypal-rest-api-specifications, checkout_orders_v2.json, schemas
+     * `order_status` and `capture_status`). Mapping the order status alone
+     * reported an eCheck still in review, or a declined capture, as paid.
+     */
+    #[DataProvider('captureOutcomeProvider')]
+    public function derivesACompletedOrderStateFromItsCapture(string $captureStatus, PaymentState $state, ?string $failure): void
+    {
+        $gateway = $this->gateway(transport: $this->transportReturning(
+            new Response(status: 200, body: $this->completedOrder(captures: '[{"id":"CAPTURE_1","status":"' . $captureStatus . '","status_details":{"reason":"PENDING_REVIEW"},"amount":{"currency_code":"USD","value":"25.99"},"create_time":"2026-08-04T10:01:00Z"}]')),
+        ));
+        $attempt = $gateway->retrievePayment(request: new RetrievePaymentRequest(
+            operationId: new OperationId(value: 'retrieve-completed'),
+            payment: new PaymentReference(provider: $gateway->provider(), id: 'ORDER_1', kind: 'order'),
+        ));
+
+        Assert::same($attempt->state, $state);
+        Assert::same($attempt->rawStatus, $captureStatus);
+        Assert::same($attempt->failure?->code, $failure);
+        Assert::same($attempt->payment->id, 'ORDER_1');
+        Assert::same($attempt->payment->kind, 'order');
+        Assert::same($attempt->amount->minorUnits, 2599);
+    }
+
+    /** @return iterable<string, array{string, PaymentState, ?string}> */
+    public static function captureOutcomeProvider(): iterable
+    {
+        yield 'capture pending' => ['PENDING', PaymentState::Processing, null];
+        yield 'capture declined' => ['DECLINED', PaymentState::Failed, 'declined'];
+        yield 'capture failed' => ['FAILED', PaymentState::Failed, 'failed'];
+        yield 'capture completed' => ['COMPLETED', PaymentState::Succeeded, null];
+        yield 'capture partially refunded' => ['PARTIALLY_REFUNDED', PaymentState::Succeeded, null];
+        yield 'capture refunded' => ['REFUNDED', PaymentState::Succeeded, null];
+    }
+
+    public function treatsACompletedOrderWithoutACaptureAsStillProcessing(): void
+    {
+        $gateway = $this->gateway(transport: $this->transportReturning(
+            new Response(status: 200, body: $this->completedOrder(captures: null)),
+        ));
+        $attempt = $gateway->retrievePayment(request: new RetrievePaymentRequest(
+            operationId: new OperationId(value: 'retrieve-completed'),
+            payment: new PaymentReference(provider: $gateway->provider(), id: 'ORDER_1', kind: 'order'),
+        ));
+
+        Assert::same($attempt->state, PaymentState::Processing);
+        Assert::same($attempt->rawStatus, 'COMPLETED');
+        Assert::null($attempt->failure);
+    }
+
+    public function refusesACompletedOrderWithSeveralCaptures(): void
+    {
+        $capture = '{"id":"CAPTURE_1","status":"COMPLETED","amount":{"currency_code":"USD","value":"25.99"},"create_time":"2026-08-04T10:01:00Z"}';
+        $gateway = $this->gateway(transport: $this->transportReturning(
+            new Response(status: 200, body: $this->completedOrder(captures: '[' . $capture . ',' . $capture . ']')),
+        ));
+
+        Expect::exception(MalformedResponseException::class)
+            ->withMessage('PayPal order carries 2 captures; only a single capture per order is supported');
+        $gateway->retrievePayment(request: new RetrievePaymentRequest(
+            operationId: new OperationId(value: 'retrieve-completed'),
+            payment: new PaymentReference(provider: $gateway->provider(), id: 'ORDER_1', kind: 'order'),
+        ));
+    }
+
     public function doesNotRecognizeRefundedCaptureWithoutARefundIdentity(): void
     {
         Assert::null((new PayPalWebhookEventRecognizer())->recognize(
@@ -115,6 +185,13 @@ final class PayPalSemanticsTest
         when(fn() => $transport->send(Arg::any()))->returns(...$responses);
 
         return $transport;
+    }
+
+    private function completedOrder(?string $captures, string $status = 'COMPLETED'): string
+    {
+        $payments = $captures === null ? '' : ',"payments":{"captures":' . $captures . '}';
+
+        return '{"id":"ORDER_1","status":"' . $status . '","purchase_units":[{"amount":{"currency_code":"USD","value":"25.99"}' . $payments . '}],"create_time":"2026-08-04T10:00:00Z","update_time":"2026-08-04T10:01:00Z","links":[]}';
     }
 
     private function createRequest(CaptureMethod $captureMethod): CreatePaymentRequest

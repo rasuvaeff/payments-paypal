@@ -142,6 +142,28 @@ total, and quietly reporting the first of several would under-report the
 payment. Orders this package creates always carry exactly one unit, so the
 refusal only surfaces for orders built elsewhere or captured in parts.
 
+### Order and capture status
+
+PayPal marks an order `COMPLETED` as soon as it is captured, whatever became of
+the capture: an eCheck still in review or a declined capture sits inside a
+`COMPLETED` order. So a completed order — from `retrievePayment()` or a
+`CHECKOUT.ORDER.COMPLETED` webhook — takes the state of its single capture, and
+`rawStatus` carries that capture status:
+
+| Status | `PaymentState` |
+|---|---|
+| order `PAYER_ACTION_REQUIRED` | `RequiresAction` |
+| order `APPROVED` | `RequiresCapture` |
+| order `VOIDED` | `Canceled` |
+| order `COMPLETED`, capture `COMPLETED` / `PARTIALLY_REFUNDED` / `REFUNDED` | `Succeeded` |
+| order `COMPLETED`, capture `PENDING` | `Processing` |
+| order `COMPLETED`, capture `DECLINED` / `FAILED` | `Failed` (with `failure`) |
+| order `COMPLETED` without a capture in the response or event | `Processing` |
+| anything else | `Pending` |
+
+A refunded capture is still a payment that succeeded; the refund is its own
+resource.
+
 ## Security
 
 Credentials and OAuth tokens remain in headers. Durable events retain only

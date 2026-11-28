@@ -20,6 +20,13 @@ Install: `composer require rasuvaeff/payments-paypal`
 - Only a SINGLE purchase unit and a SINGLE capture per order are supported.
   More than one throws `MalformedResponseException` rather than silently
   reporting the first — the first unit's amount is not the order's amount.
+- An order `COMPLETED` says only that it was captured. A completed order
+  (`retrievePayment()`, `CHECKOUT.ORDER.COMPLETED` webhook) takes the state of
+  its capture and `rawStatus` is the capture status: `COMPLETED`/
+  `PARTIALLY_REFUNDED`/`REFUNDED` → `Succeeded`, `PENDING` → `Processing`,
+  `DECLINED`/`FAILED` → `Failed`; no capture shown → `Processing`, never
+  `Succeeded`. Other order statuses: `PAYER_ACTION_REQUIRED` → `RequiresAction`,
+  `APPROVED` → `RequiresCapture`, `VOIDED` → `Canceled`, unknown → `Pending`.
 
 ## API
 

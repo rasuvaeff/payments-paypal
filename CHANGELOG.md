@@ -62,3 +62,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Property testing moved from the frozen `rasuvaeff/property-testing` 2.x to
   `rasuvaeff/property-testing-testo`; `rasuvaeff/rector-named-literals` now
   gates named-literal arguments.
+
+### Fixed
+
+- A `COMPLETED` order no longer maps to `Succeeded` regardless of its capture. PayPal's `order_status` has no pending or declined value — those live in `purchase_units[].payments.captures[].status` (paypal-rest-api-specifications, `checkout_orders_v2.json`, schemas `order_status`/`capture_status`) — so an eCheck in review or a declined capture was reported as paid by both `retrievePayment()` and the `CHECKOUT.ORDER.COMPLETED` webhook. A completed order now takes the state of its single capture (`rawStatus` is the capture status, `failure` comes from the capture), a completed order showing no capture is `Processing`, and more than one capture raises `MalformedResponseException`. Capture status `FAILED` now maps to `Failed` and `REFUNDED`/`PARTIALLY_REFUNDED` to `Succeeded` (all three fell to `Pending`); without that a completed order whose capture was refunded would have read as unpaid. **Behaviour change** for consumers that relied on `COMPLETED` meaning `Succeeded`.
