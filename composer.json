@@ -1,4 +1,4 @@
-    {
+{
     "name": "rasuvaeff/payments-paypal",
     "description": "PayPal Orders, captures, refunds and webhooks adapter for rasuvaeff/payments",
     "license": "BSD-3-Clause",
@@ -20,29 +20,30 @@
         "source": "https://github.com/rasuvaeff/payments-paypal"
     },
     "require": {
-        "php": "8.3 - 8.5",
+        "php": "8.3 - 8.6",
         "ext-filter": "*",
         "psr/clock": "^1.0",
         "psr/http-client": "^1.0",
         "psr/http-message": "^2.0",
-        "rasuvaeff/payments": "^0.2"
+        "rasuvaeff/payments": "^0.3"
     },
     "require-dev": {
         "ergebnis/composer-normalize": "^2.51",
         "friendsofphp/php-cs-fixer": "^3.95",
+        "guzzlehttp/guzzle": "^8.6",
         "infection/infection": "^0.35",
         "maglnet/composer-require-checker": "^4.17",
         "nyholm/psr7": "^1.8",
         "psr/simple-cache": "^3.0",
-        "rasuvaeff/payments-testing": "^0.1.2",
-        "rasuvaeff/property-testing-testo": "^1.0",
-        "rasuvaeff/rector-named-literals": "^1.0",
-        "rasuvaeff/understudy-testo": "^1.0",
+        "rasuvaeff/payments-testing": "^0.2",
+        "rasuvaeff/property-testing-testo": "^1.4",
+        "rasuvaeff/rector-named-literals": "^1.0.2",
+        "rasuvaeff/understudy-testo": "^1.2",
         "rector/rector": "^2.4",
         "roave/backward-compatibility-check": "^8.0",
-        "testo/bridge-infection": "^0.1.6",
-        "testo/testo": "^0.10.25",
-        "vimeo/psalm": "^6.16"
+        "testo/bridge-infection": "^0.1.9",
+        "testo/testo": "^0.10.62",
+        "vimeo/psalm": "^7.23"
     },
     "suggest": {
         "psr/simple-cache": "^3.0 to enable PayPalPsr16TokenProvider, the shared access-token cache that survives a php-fpm request"
@@ -70,7 +71,7 @@
         "sort-packages": true
     },
     "scripts": {
-        "bc-check": "sh -c 'git config --global --add safe.directory /app 2>/dev/null || true; if [ \"$#\" -gt 0 ]; then roave-backward-compatibility-check \"$@\"; exit $?; fi; LATEST=$(git describe --tags --abbrev=0 2>/dev/null || true); if [ -n \"$LATEST\" ]; then roave-backward-compatibility-check --from=\"$LATEST\"; else echo \"No previous tag - skipping BC check\"; fi' --",
+        "bc-check": "sh -c 'git config --global --add safe.directory /app 2>/dev/null || true; if [ \"$#\" -eq 0 ]; then LATEST=$(git describe --tags --abbrev=0 2>/dev/null || true); if [ -z \"$LATEST\" ]; then echo \"No previous tag - skipping BC check\"; exit 0; fi; set -- --from=\"$LATEST\"; fi; CODE=0; OUTPUT=$(roave-backward-compatibility-check \"$@\" 2>&1) || CODE=$?; printf \"%s\\n\" \"$OUTPUT\"; if [ \"$CODE\" -eq 3 ]; then TOTAL=$(printf \"%s\\n\" \"$OUTPUT\" | { grep -cE \"^\\[BC\\] \" || true; }); SKIPPED=$(printf \"%s\\n\" \"$OUTPUT\" | { grep -cE \"^\\[BC\\] SKIPPED:\" || true; }); if [ \"$TOTAL\" -gt 0 ] && [ \"$TOTAL\" -eq \"$SKIPPED\" ]; then echo \"All $TOTAL finding(s) are roave/better-reflection SKIPPED entries (a static-analysis limitation, not a detected break); treating as pass.\"; exit 0; fi; fi; exit \"$CODE\"' --",
         "bench": "testo --suite=Benchmarks -vv",
         "build": [
             "@composer validate --strict",
@@ -82,7 +83,10 @@
         ],
         "cs": "php-cs-fixer fix --dry-run --diff --config=.php-cs-fixer.php",
         "cs:fix": "php-cs-fixer fix --diff --config=.php-cs-fixer.php",
-        "mutation": "infection --threads=max",
+        "mutation": [
+            "Composer\\Config::disableProcessTimeout",
+            "infection --threads=max --with-uncovered"
+        ],
         "psalm": "psalm --no-cache",
         "rector": "rector process --dry-run",
         "rector:fix": "rector process",
