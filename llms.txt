@@ -37,8 +37,10 @@ Install: `composer require rasuvaeff/payments-paypal`
   drops a trailing zero, so a re-encoded document is neither the signed one nor
   the one the mapper acts on.
 - Access tokens live in memory only; never log or persist them.
-  `PayPalCredentials` and `PayPalAccessToken` redact `__debugInfo()` and refuse
-  `__serialize()`; the token is private, reachable via `authentication()` or
+  `PayPalCredentials` and `PayPalAccessToken` redact `__debugInfo()` (under the
+  mangled private-property keys, so Symfony VarDumper replaces the value
+  instead of showing it beside the mask; `var_export()`/`(array)` are not
+  covered) and refuse `__serialize()`; the token is private, reachable via `authentication()` or
   `token()`.
 - Only a SINGLE purchase unit and a SINGLE capture per order are supported.
   More than one throws `MalformedResponseException` rather than silently

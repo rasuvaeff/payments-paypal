@@ -38,7 +38,9 @@ No PHP/Composer on the host. Use `make build`, `make test`, `make mutation`,
   — the figure reconciliation compares against the order — so silently reading
   the first of several under-reports the payment. Never restore a `[0]` fallback.
 - **Secret carriers redact dumps.** `PayPalCredentials` and `PayPalAccessToken`
-  define `__debugInfo()` and refuse `__serialize()`; the token is private,
+  define `__debugInfo()` (keys are the mangled private-property names
+  `"\0" . self::class . "\0prop"`, so Symfony VarDumper replaces the value
+  instead of showing it beside the mask) and refuse `__serialize()`; the token is private,
   reachable via `authentication()` or `token()`. Keep it that way — a public
   property lands in `json_encode()` of the containing object.
 - **`psr/simple-cache` is a `suggest`, not a `require`.** Only

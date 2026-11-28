@@ -189,8 +189,8 @@ final class PayPalConfigurationTest
         $credentials = new PayPalCredentials(clientId: 'client-id', clientSecret: 'client-secret');
 
         Assert::same($credentials->__debugInfo(), [
-            'clientId' => '[REDACTED]',
-            'clientSecret' => '[REDACTED]',
+            "\0" . PayPalCredentials::class . "\0clientId" => '[REDACTED]',
+            "\0" . PayPalCredentials::class . "\0clientSecret" => '[REDACTED]',
         ]);
 
         Expect::exception(\LogicException::class);
@@ -205,10 +205,41 @@ final class PayPalConfigurationTest
         );
 
         Assert::same($token->__debugInfo(), [
-            'token' => '[REDACTED]',
+            "\0" . PayPalAccessToken::class . "\0token" => '[REDACTED]',
             'expiresAt' => '2026-08-02T16:00:00+00:00',
         ]);
         Assert::same($token->token(), 'oauth-token');
+    }
+
+    /**
+     * Symfony VarDumper (`dump()`, `dd()`, the debug toolbar) reads the object
+     * through an `(array)` cast and then overlays `__debugInfo()`: a key that
+     * names the private property replaces it, any other key is added beside
+     * it. So every property the cast exposes must come back from
+     * `__debugInfo()` under its own mangled name, redacted — and `print_r()`
+     * and `var_dump()` still show no secret.
+     */
+    #[DataProvider('secretValueProvider')]
+    public function debugInfoOverridesEveryPropertyTheCastExposes(object $carrier, string $secret): void
+    {
+        $cast = (array) $carrier;
+        $overlaid = array_replace($cast, $carrier->__debugInfo());
+
+        Assert::same(array_keys($carrier->__debugInfo()), array_keys($cast));
+        Assert::false(str_contains(var_export($overlaid, return: true), $secret));
+        Assert::false(str_contains(print_r($carrier, return: true), $secret));
+        ob_start();
+        var_dump($carrier);
+        Assert::false(str_contains((string) ob_get_clean(), $secret));
+        Assert::string((string) json_encode($carrier))->notContains($secret);
+    }
+
+    /** @return iterable<string, array{object, non-empty-string}> */
+    public static function secretValueProvider(): iterable
+    {
+        yield 'client id' => [new PayPalCredentials(clientId: 'client-id-fixture', clientSecret: 'client-secret-fixture'), 'client-id-fixture'];
+        yield 'client secret' => [new PayPalCredentials(clientId: 'client-id-fixture', clientSecret: 'client-secret-fixture'), 'client-secret-fixture'];
+        yield 'access token' => [new PayPalAccessToken(token: 'oauth-token-fixture', expiresAt: new \DateTimeImmutable('@1785686400')), 'oauth-token-fixture'];
     }
 
     public function refusesToSerializeAnAccessToken(): void

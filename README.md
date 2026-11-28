@@ -270,8 +270,12 @@ Access tokens live in memory only. `PayPalAccessToken` and `PayPalCredentials`
 mark their inputs `#[\SensitiveParameter]`, which redacts stack traces, and
 additionally hide the value from `__debugInfo()` and refuse `__serialize()` —
 a dump or a cache write is how a credential usually escapes, and the attribute
-does nothing there. The token is a private property; reach it through
-`authentication()`, or `token()` when handing it to a cache.
+does nothing there. `var_dump()`, `print_r()` and Symfony VarDumper
+(`dump()`/`dd()`, checked with 8.2) show `[REDACTED]`; `var_export()`, an
+`(array)` cast and a dumper that ignores `__debugInfo()` read the private
+properties directly — do not use them on these objects. The token is a private
+property; reach it through `authentication()`, or `token()` when handing it to
+a cache.
 
 ## Examples
 

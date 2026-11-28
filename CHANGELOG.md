@@ -77,5 +77,8 @@ contract suite comes from `rasuvaeff/payments-testing` `^0.2` (dev).
   decode/re-encode escapes non-ASCII, renders `{}` as `[]` and drops a trailing
   zero, so a re-encoded document is not the one PayPal signed.
 - `PayPalCredentials` and `PayPalAccessToken` hide their secret from
-  `__debugInfo()` and refuse serialization; `PayPalCredentials` refuses `:` in
+  `__debugInfo()` and refuse serialization. `__debugInfo()` returns the private
+  properties under their mangled names, so Symfony VarDumper (`dump()`/`dd()`,
+  which overlays it on an `(array)` cast) shows the redacted value in place of
+  the real one instead of beside it (checked with var-dumper 8.2); `PayPalCredentials` refuses `:` in
   the client id (RFC 7617).

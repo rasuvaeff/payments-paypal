@@ -64,17 +64,25 @@ final readonly class PayPalAccessToken
     }
 
     /**
-     * Keeps the secret out of `var_dump()`, debuggers and error-page dumpers.
+     * Keeps the secret out of `var_dump()`, `print_r()`, Symfony VarDumper
+     * (`dump()`, `dd()`) and other error-page dumpers.
      *
      * `#[\SensitiveParameter]` only redacts stack traces; it does nothing for a
      * dump of the object itself, which is how a credential most often reaches a
-     * log or an error report.
+     * log or an error report. A private property's key is its mangled name
+     * (`"\0" . class . "\0" . property`), the one an `(array)` cast produces:
+     * VarDumper reads the object through that cast and overlays
+     * `__debugInfo()` on it, so a matching key replaces the value, while a
+     * plain key would be shown beside the unredacted one.
      *
-     * @return array<string, string>
+     * @return array<non-empty-string, string>
      */
     public function __debugInfo(): array
     {
-        return ['token' => '[REDACTED]', 'expiresAt' => $this->expiresAt->format(\DateTimeInterface::ATOM)];
+        return [
+            "\0" . self::class . "\0token" => '[REDACTED]',
+            'expiresAt' => $this->expiresAt->format(\DateTimeInterface::ATOM),
+        ];
     }
 
     public function __serialize(): array
