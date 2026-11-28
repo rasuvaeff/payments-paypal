@@ -25,6 +25,22 @@ use Rasuvaeff\Payments\WebhookInput;
  */
 final readonly class PayPalApiWebhookVerifier implements PayPalWebhookVerifierInterface
 {
+    /**
+     * maxLength of the verify-webhook-signature field each header becomes
+     * (paypal-rest-api-specifications, notifications_webhooks_v1.json:
+     * auth_algo, cert_url, transmission_id, transmission_sig,
+     * transmission_time). A longer header can never verify, so it is refused
+     * here — no token exchange, no request. Bytes, not characters: genuine
+     * values are ASCII, where the two agree.
+     */
+    private const array HEADER_MAX_LENGTHS = [
+        'PayPal-Auth-Algo' => 100,
+        'PayPal-Cert-Url' => 500,
+        'PayPal-Transmission-Id' => 50,
+        'PayPal-Transmission-Sig' => 500,
+        'PayPal-Transmission-Time' => 100,
+    ];
+
     /** @var non-empty-string */
     private string $webhookId;
 
@@ -53,9 +69,9 @@ final readonly class PayPalApiWebhookVerifier implements PayPalWebhookVerifierIn
             return false;
         }
         $headers = [];
-        foreach (['PayPal-Auth-Algo', 'PayPal-Cert-Url', 'PayPal-Transmission-Id', 'PayPal-Transmission-Sig', 'PayPal-Transmission-Time'] as $name) {
+        foreach (self::HEADER_MAX_LENGTHS as $name => $maxLength) {
             $values = $input->header(name: $name);
-            if (count($values) !== 1 || $values[0] === '' || strlen($values[0]) > 4096) {
+            if (count($values) !== 1 || $values[0] === '' || strlen($values[0]) > $maxLength) {
                 return false;
             }
             $headers[$name] = $values[0];

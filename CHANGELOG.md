@@ -80,6 +80,12 @@ contract suite comes from `rasuvaeff/payments-testing` `^0.2` (dev).
 
 ### Security
 
+- `PayPalApiWebhookVerifier` refuses a delivery whose transmission header is
+  longer than the field it fills in `verify-webhook-signature` accepts
+  (`notifications_webhooks_v1.json`: `auth_algo` 100, `cert_url` 500,
+  `transmission_id` 50, `transmission_sig` 500, `transmission_time` 100)
+  without fetching a token or sending a request; it accepted up to 4096 bytes
+  and spent an outbound call on a delivery PayPal could only refuse.
 - Webhook verification forwards the received body byte for byte: PHP's JSON
   decode/re-encode escapes non-ASCII, renders `{}` as `[]` and drops a trailing
   zero, so a re-encoded document is not the one PayPal signed.

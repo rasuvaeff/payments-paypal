@@ -137,6 +137,14 @@ Webhook id — это id подписки на вебхуки (буквы и ц�
 конструктор отвергает с `InvalidArgumentException`, а не даёт каждой доставке
 провалить верификацию.
 
+`PayPalApiWebhookVerifier` также отвергает доставку, у которой заголовки
+передачи длиннее, чем принимает endpoint верификации
+(`notifications_webhooks_v1.json`): `PayPal-Auth-Algo` 100,
+`PayPal-Cert-Url` 500, `PayPal-Transmission-Id` 50,
+`PayPal-Transmission-Sig` 500, `PayPal-Transmission-Time` 100 байт. Такая
+доставка не может пройти верификацию, поэтому это невалидный вебхук,
+решённый локально: access-токен не запрашивается, запрос не отправляется.
+
 Подпишите вебхук на `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.PENDING`,
 `PAYMENT.CAPTURE.DECLINED` (`DENIED` — имя из Payments v1, тоже распознаётся),
 `PAYMENT.CAPTURE.REFUNDED`, `PAYMENT.CAPTURE.REVERSED`,

@@ -138,6 +138,14 @@ most 50, as the verification endpoint requires), not the `WH-…` id of an
 event; the constructor refuses anything else with `InvalidArgumentException`
 rather than letting every delivery fail verification.
 
+`PayPalApiWebhookVerifier` also refuses a delivery whose transmission headers
+exceed the lengths the verification endpoint accepts
+(`notifications_webhooks_v1.json`): `PayPal-Auth-Algo` 100,
+`PayPal-Cert-Url` 500, `PayPal-Transmission-Id` 50,
+`PayPal-Transmission-Sig` 500, `PayPal-Transmission-Time` 100 bytes. Such a
+delivery could never verify, so it is an invalid webhook decided locally: no
+access token is fetched and no request is sent.
+
 Subscribe the webhook to `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.PENDING`,
 `PAYMENT.CAPTURE.DECLINED` (`DENIED` is the Payments v1 name and is still
 recognized), `PAYMENT.CAPTURE.REFUNDED`, `PAYMENT.CAPTURE.REVERSED`,

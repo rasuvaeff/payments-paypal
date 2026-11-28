@@ -22,6 +22,7 @@ use Rasuvaeff\Payments\WebhookInput;
 use Rasuvaeff\PaymentsPayPal\Internal\PayPalMoney;
 use Rasuvaeff\PaymentsPayPal\Internal\PayPalPayload;
 use Rasuvaeff\PaymentsPayPal\Internal\PayPalResponseMapper;
+use Rasuvaeff\PaymentsPayPal\PayPalAccessTokenProviderInterface;
 use Rasuvaeff\PaymentsPayPal\PayPalApiWebhookVerifier;
 use Rasuvaeff\PaymentsPayPal\PayPalInvalidatableAccessTokenProviderInterface;
 use Rasuvaeff\PaymentsPayPal\PayPalResponseDecoder;
@@ -56,6 +57,18 @@ use function Rasuvaeff\Understudy\when;
 #[Covers(PayPalWebhookPayloadMapper::class)]
 final class PayPalWebhookTest
 {
+    /**
+     * maxLength of every header-derived field of verify-webhook-signature
+     * (paypal-rest-api-specifications, notifications_webhooks_v1.json).
+     */
+    private const array HEADER_CAPS = [
+        'PayPal-Auth-Algo' => 100,
+        'PayPal-Cert-Url' => 500,
+        'PayPal-Transmission-Id' => 50,
+        'PayPal-Transmission-Sig' => 500,
+        'PayPal-Transmission-Time' => 100,
+    ];
+
     public function verifiesRecognizesAndMapsCaptureWebhook(): void
     {
         $input = $this->input();
@@ -265,13 +278,10 @@ final class PayPalWebhookTest
         $transport = $this->successTransport();
         $verifier = new PayPalApiWebhookVerifier(webhookId: str_repeat('w', 50), accessTokenProvider: new FixedTokenProvider(), transport: $transport, requestBuilder: new JsonRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder());
 
-        $input = new WebhookInput(rawBody: '{"id":"WH_EVENT_1"}', provider: new PaymentProvider(value: 'paypal'), headers: [
-            'PayPal-Auth-Algo' => 'SHA256withRSA',
-            'PayPal-Cert-Url' => 'https://api.paypal.com/cert.pem',
-            'PayPal-Transmission-Id' => 'transmission-1',
-            'PayPal-Transmission-Sig' => str_repeat('s', 4096),
-            'PayPal-Transmission-Time' => '2026-08-04T10:01:00Z',
-        ]);
+        $input = new WebhookInput(rawBody: '{"id":"WH_EVENT_1"}', provider: new PaymentProvider(value: 'paypal'), headers: array_map(
+            static fn(int $cap): string => str_repeat('s', $cap),
+            self::HEADER_CAPS,
+        ));
 
         Assert::true($verifier->verify(input: $input));
     }
@@ -688,6 +698,59 @@ final class PayPalWebhookTest
         yield 'zero' => [0, true, 'PayPal webhook transmission window must be between 1 and 259200 seconds'];
         yield 'over three days' => [259_201, true, 'PayPal webhook transmission window must be between 1 and 259200 seconds'];
         yield 'window without clock' => [300, false, 'PayPal webhook transmission window needs a clock'];
+    }
+
+    /**
+     * verify-webhook-signature caps every header-derived field
+     * (notifications_webhooks_v1.json: auth_algo 100, cert_url 500,
+     * transmission_id 50, transmission_sig 500, transmission_time 100). A
+     * longer header can never verify, so it is an invalid delivery decided
+     * here: no access token is fetched and no request leaves.
+     */
+    #[Property(runs: 300)]
+    public function refusesAHeaderOverItsVerificationCapWithoutAnyCall(string $header, int $delta): void
+    {
+        $length = self::HEADER_CAPS[$header] + $delta;
+        $fits = $delta <= 0;
+        Classify::cover($fits, 'at or under the cap', 20.0);
+        Classify::cover(!$fits, 'over the cap', 20.0);
+        $tokens = Understudy::for(PayPalAccessTokenProviderInterface::class);
+        when(fn() => $tokens->authentication())->returns(AuthContext::bearer(token: 'test-access-token'));
+        $transport = $this->successTransport();
+        $factory = new Psr17Factory();
+        $verifier = new PayPalApiWebhookVerifier(webhookId: '8PT597110X687430LKGECATA', accessTokenProvider: $tokens, transport: $transport, requestBuilder: new JsonRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder());
+        $headers = [
+            'PayPal-Auth-Algo' => 'SHA256withRSA',
+            'PayPal-Cert-Url' => 'https://api.paypal.com/cert.pem',
+            'PayPal-Transmission-Id' => 'transmission-1',
+            'PayPal-Transmission-Sig' => 'signature-1',
+            'PayPal-Transmission-Time' => '2026-08-04T10:01:00Z',
+        ];
+        $headers[$header] = str_repeat('a', $length);
+
+        $verified = $verifier->verify(input: new WebhookInput(rawBody: Fixture::read(name: 'webhook-capture-completed'), provider: new PaymentProvider(value: 'paypal'), headers: $headers));
+
+        Assert::same($verified, $fits);
+        verify(fn() => $tokens->authentication(), times: $fits ? 1 : 0);
+        verify(fn() => $transport->send(Arg::any()), times: $fits ? 1 : 0);
+    }
+
+    /** @return array<string, ArbitraryInterface> */
+    public static function refusesAHeaderOverItsVerificationCapWithoutAnyCallGenerators(): array
+    {
+        return [
+            'header' => Gen::elements(array_keys(self::HEADER_CAPS)),
+            'delta' => Gen::intBetween(-3, 3),
+        ];
+    }
+
+    /** @return iterable<string, array{string, int}> */
+    public static function refusesAHeaderOverItsVerificationCapWithoutAnyCallExamples(): iterable
+    {
+        foreach (array_keys(self::HEADER_CAPS) as $header) {
+            yield $header . ' at the cap' => [$header, 0];
+            yield $header . ' one over the cap' => [$header, 1];
+        }
     }
 
     public function dropsTheCachedTokenWhenVerificationIsUnauthorized(): void

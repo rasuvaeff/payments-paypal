@@ -36,6 +36,10 @@ Install: `composer require rasuvaeff/payments-paypal`
   Opt-in: `maximumTransmissionAgeSeconds` (+ clock) on `PayPalWebhookValidator`
   / `PayPalWebhookProcessorFactory::create()` refuses a stale
   `PayPal-Transmission-Time` before verification; off by default.
+- `PayPalApiWebhookVerifier` refuses (returns false → invalid webhook, no token
+  fetch, no request) a delivery with a header over the verify-webhook-signature
+  cap: Auth-Algo 100, Cert-Url 500, Transmission-Id 50, Transmission-Sig 500,
+  Transmission-Time 100 bytes; exactly one non-empty value per header.
 - Production webhooks require `PayPalApiWebhookVerifier` and exact raw body
   bytes. The verifier forwards the received body VERBATIM into `webhook_event`
   (via `RawJsonRequestBuilderInterface::buildRawJson()`), never a
