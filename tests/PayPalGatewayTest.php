@@ -348,6 +348,41 @@ final class PayPalGatewayTest
         Assert::string((string) $sent->all()[1]->getBody())->contains('"value":"10.00"');
     }
 
+    /**
+     * The capture contract of payments-testing: a Succeeded capture reports
+     * exactly the requested amount, a Pending or Failed one nothing (or does
+     * not say), any other state at most the requested amount in the same
+     * currency. The order's capture satisfies it in every status PayPal
+     * documents for it, and in one it does not.
+     */
+    #[DataProvider('captureOutcomeProvider')]
+    public function satisfiesTheCaptureContractInEveryOutcome(string $status, PaymentState $state, ?int $captured): void
+    {
+        $payload = json_decode(Fixture::read(name: 'order-captured'), associative: true);
+        \assert(is_array($payload));
+        $payload['purchase_units'][0]['payments']['captures'][0]['status'] = $status;
+        $gateway = $this->gateway(transport: $this->transportReturning(new Response(status: 201, body: (string) json_encode($payload))));
+
+        $attempt = CaptureGatewayAssertions::assertCapturePayment(gateway: $gateway, request: new CapturePaymentRequest(
+            operationId: new OperationId(value: 'capture-' . $status),
+            payment: new PaymentReference(provider: $gateway->provider(), id: 'ORDER_COMPLETED_1', kind: 'order'),
+            idempotencyKey: 'capture-key-' . $status,
+        ));
+
+        Assert::same($attempt->state, $state);
+        Assert::same($attempt->capturedAmount?->minorUnits, $captured);
+    }
+
+    /** @return iterable<string, array{string, PaymentState, ?int}> */
+    public static function captureOutcomeProvider(): iterable
+    {
+        yield 'completed' => ['COMPLETED', PaymentState::Succeeded, 2599];
+        yield 'pending' => ['PENDING', PaymentState::Processing, 0];
+        yield 'declined' => ['DECLINED', PaymentState::Failed, 0];
+        yield 'failed' => ['FAILED', PaymentState::Failed, 0];
+        yield 'undocumented' => ['UNDOCUMENTED_STATUS', PaymentState::Pending, null];
+    }
+
     public function advertisesSandboxAndRejectsForeignReferences(): void
     {
         $transport = Understudy::for(TransportInterface::class);
