@@ -285,6 +285,15 @@ composer test:integration
 composer mutation
 ```
 
+`composer test:integration` runs against the PayPal sandbox only and skips
+each step whose inputs are missing:
+
+| Step | Needs | Checks |
+|---|---|---|
+| create and retrieve an order | `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET` (sandbox app) | `Prefer` on create; writes the approve link to `build/paypal-sandbox-approve-url.txt` |
+| capture, partial and full refund | the above plus `PAYPAL_APPROVED_ORDER_ID` (approve that link as a sandbox buyer) | `Prefer` on capture and refund, refund read-back, gross `capturedAmount` after a refund |
+| verify a recorded webhook delivery | the above plus `PAYPAL_WEBHOOK_ID` and `PAYPAL_WEBHOOK_DELIVERY` (JSON file `{"headers": {...}, "body": "..."}`) | network verification of the exact bytes and the mapping, e.g. of `PAYMENT.CAPTURE.REVERSED` |
+
 ## License
 
 BSD-3-Clause. See [LICENSE.md](LICENSE.md).

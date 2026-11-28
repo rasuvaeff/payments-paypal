@@ -282,6 +282,15 @@ composer test:integration
 composer mutation
 ```
 
+`composer test:integration` ходит только в sandbox PayPal и пропускает каждый
+шаг, для которого нет входных данных:
+
+| Шаг | Нужно | Проверяет |
+|---|---|---|
+| создание и чтение заказа | `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET` (sandbox-приложение) | `Prefer` на создании; пишет ссылку подтверждения в `build/paypal-sandbox-approve-url.txt` |
+| capture, частичный и полный refund | всё выше плюс `PAYPAL_APPROVED_ORDER_ID` (подтвердите эту ссылку sandbox-покупателем) | `Prefer` на capture и refund, чтение рефанда, брутто `capturedAmount` после рефанда |
+| верификация записанной доставки вебхука | всё выше плюс `PAYPAL_WEBHOOK_ID` и `PAYPAL_WEBHOOK_DELIVERY` (JSON-файл `{"headers": {...}, "body": "..."}`) | сетевую верификацию точных байтов и маппинг, например `PAYMENT.CAPTURE.REVERSED` |
+
 ## Лицензия
 
 BSD-3-Clause. См. [LICENSE.md](LICENSE.md).

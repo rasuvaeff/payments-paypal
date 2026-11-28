@@ -42,8 +42,9 @@ contract suite comes from `rasuvaeff/payments-testing` `^0.2` (dev).
   the default compositions from PSR implementations; the event store and
   acceptance mode stay application-owned.
 - Versioned redacted fixtures (`fixtures/v1/`), the `payments-testing`
-  contract assertions, property tests and a sandbox suite that runs only with
-  sandbox credentials.
+  contract assertions, property tests and a sandbox suite (create, approve,
+  capture, refund, webhook verification) that skips each step without its
+  sandbox inputs.
 
 ### Behaviour worth knowing
 
