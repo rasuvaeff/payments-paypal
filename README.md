@@ -134,11 +134,17 @@ $processor = PayPalWebhookProcessorFactory::create(
 
 Subscribe the webhook to `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.PENDING`,
 `PAYMENT.CAPTURE.DECLINED` (`DENIED` is the Payments v1 name and is still
-recognized), `PAYMENT.CAPTURE.REFUNDED`, `PAYMENT.CAPTURE.REVERSED` and
+recognized), `PAYMENT.CAPTURE.REFUNDED`, `PAYMENT.CAPTURE.REVERSED`,
+`PAYMENT.REFUND.PENDING`, `PAYMENT.REFUND.FAILED` and
 `CHECKOUT.ORDER.APPROVED`
 ([event names](https://developer.paypal.com/api/rest/webhooks/event-names/)).
-`REFUNDED` and `REVERSED` carry the refund resource and map to a refund
-observation of the linked capture; a reversal is a chargeback.
+The capture `REFUNDED`/`REVERSED` and the `PAYMENT.REFUND.*` events carry the
+refund resource and map to a refund observation of the linked capture; a
+reversal is a chargeback, and `PAYMENT.REFUND.FAILED` is how a refund that was
+pending (eCheck) reports its failure. PayPal publishes no example of the
+`REVERSED` resource: the adapter reads it as a refund linking its capture and
+refuses anything else as `MalformedResponseException` naming the chargeback —
+reconcile such an event with `retrievePayment()` on the capture.
 `CHECKOUT.ORDER.COMPLETED` is mapped too, but PayPal sends it to marketplaces
 and platforms only. PayPal's signature does not expire and the adapter does not
 check `PayPal-Transmission-Time`, so replay protection rests on the event store:

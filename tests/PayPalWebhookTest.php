@@ -504,6 +504,50 @@ final class PayPalWebhookTest
         }
     }
 
+    /**
+     * Payments v2 also reports a refund that is still pending (eCheck) and
+     * one that failed (https://developer.paypal.com/api/rest/webhooks/event-names/);
+     * the resource is the refund, as for REFUNDED.
+     */
+    #[DataProvider('refundLifecycleEventProvider')]
+    public function mapsPendingAndFailedRefundEvents(string $name, string $status, RefundState $state): void
+    {
+        $body = '{"id":"WH-1","event_type":"' . $name . '","create_time":"2026-08-04T10:03:00Z","resource":{"id":"REFUND_1","status":"' . $status . '",'
+            . '"links":[{"rel":"up","href":"https://api-m.paypal.com/v2/payments/captures/CAPTURE_1"}]}}';
+        $type = (new PayPalWebhookEventRecognizer())->recognize(providerEventType: $name) ?? throw new \LogicException('Not recognized: ' . $name);
+        $event = (new PayPalWebhookPayloadMapper())->map(input: $this->input(body: $body), type: $type);
+
+        Assert::same($event->refund?->id, 'REFUND_1');
+        Assert::same($event->payment->id, 'CAPTURE_1');
+        Assert::same($event->state, $state);
+        Assert::same($event->rawStatus, $status);
+    }
+
+    /** @return iterable<string, array{string, string, RefundState}> */
+    public static function refundLifecycleEventProvider(): iterable
+    {
+        yield 'pending' => ['PAYMENT.REFUND.PENDING', 'PENDING', RefundState::Pending];
+        yield 'failed' => ['PAYMENT.REFUND.FAILED', 'FAILED', RefundState::Failed];
+    }
+
+    /**
+     * PayPal publishes no example of the PAYMENT.CAPTURE.REVERSED resource.
+     * The adapter reads it as a refund linking its capture; anything else is
+     * refused with a message that says the chargeback needs a capture read,
+     * instead of a generic refund error.
+     */
+    public function refusesAReversalThatDoesNotLinkItsCaptureByName(): void
+    {
+        $body = '{"id":"WH-1","event_type":"PAYMENT.CAPTURE.REVERSED","create_time":"2026-08-04T10:03:00Z","resource":{"id":"CAPTURE_1","status":"REVERSED",'
+            . '"links":[{"rel":"up","href":"https://api-m.paypal.com/v2/checkout/orders/ORDER_1"}]}}';
+        $type = (new PayPalWebhookEventRecognizer())->recognize(providerEventType: 'PAYMENT.CAPTURE.REVERSED') ?? throw new \LogicException();
+
+        Expect::exception(MalformedResponseException::class)->withMessage(
+            'PayPal PAYMENT.CAPTURE.REVERSED resource does not link a capture; a chargeback on resource CAPTURE_1 needs a capture read to reconcile',
+        );
+        (new PayPalWebhookPayloadMapper())->map(input: $this->input(body: $body), type: $type);
+    }
+
     public function refusesARefundEventWithoutTheCaptureLink(): void
     {
         $body = '{"id":"WH-1","event_type":"PAYMENT.CAPTURE.REFUNDED","create_time":"2026-08-04T10:03:00Z","resource":{"id":"REFUND_1","status":"COMPLETED"}}';

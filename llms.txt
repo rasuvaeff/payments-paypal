@@ -18,8 +18,10 @@ Install: `composer require rasuvaeff/payments-paypal`
   and uncaptured orders → 0; COMPLETED order without a capture shown or an
   undocumented capture status → null.
 - Webhooks: PAYMENT.CAPTURE.COMPLETED/PENDING/DECLINED/DENIED/REFUNDED/REVERSED,
-  CHECKOUT.ORDER.APPROVED/COMPLETED; REFUNDED/REVERSED map to a refund
-  observation of the linked capture.
+  PAYMENT.REFUND.PENDING/FAILED, CHECKOUT.ORDER.APPROVED/COMPLETED;
+  REFUNDED/REVERSED and PAYMENT.REFUND.* map to a refund observation of the
+  linked capture. A REVERSED resource without a capture link is
+  `MalformedResponseException` naming the chargeback (shape unverified).
 - Mappers wrap value-object errors into `MalformedResponseException`.
 - `PayPalCredentials` refuses ":" in the client id.
 - Production webhooks require `PayPalApiWebhookVerifier` and exact raw body

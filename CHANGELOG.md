@@ -30,8 +30,10 @@ contract suite comes from `rasuvaeff/payments-testing` `^0.2` (dev).
   `PayPalWebhookValidator`, event type extractor, recognizer and payload
   mapper for `CHECKOUT.ORDER.APPROVED`, `CHECKOUT.ORDER.COMPLETED`,
   `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.PENDING`,
-  `PAYMENT.CAPTURE.DECLINED` (and the v1 `DENIED`), `PAYMENT.CAPTURE.REFUNDED`
-  and `PAYMENT.CAPTURE.REVERSED`.
+  `PAYMENT.CAPTURE.DECLINED` (and the v1 `DENIED`), `PAYMENT.CAPTURE.REFUNDED`,
+  `PAYMENT.CAPTURE.REVERSED`, `PAYMENT.REFUND.PENDING` and
+  `PAYMENT.REFUND.FAILED`; the refund events map to refund observations of the
+  linked capture.
 - `PayPalGatewayFactory::create()`, `::withCachedOAuth()`,
   `::withSharedCachedOAuth()` and `PayPalWebhookProcessorFactory::create()`:
   the default compositions from PSR implementations; the event store and

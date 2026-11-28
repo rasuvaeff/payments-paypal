@@ -25,6 +25,10 @@ final readonly class PayPalWebhookEventRecognizer implements WebhookEventRecogni
         // refund (also from the dashboard) and a reversal (chargeback).
         'PAYMENT.CAPTURE.REFUNDED',
         'PAYMENT.CAPTURE.REVERSED',
+        // A refund still pending (eCheck) and one that failed; the resource is
+        // the refund (Payments v2 event names).
+        'PAYMENT.REFUND.PENDING',
+        'PAYMENT.REFUND.FAILED',
     ];
 
     #[\Override]

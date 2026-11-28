@@ -133,11 +133,17 @@ $processor = PayPalWebhookProcessorFactory::create(
 
 Подпишите вебхук на `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.PENDING`,
 `PAYMENT.CAPTURE.DECLINED` (`DENIED` — имя из Payments v1, тоже распознаётся),
-`PAYMENT.CAPTURE.REFUNDED`, `PAYMENT.CAPTURE.REVERSED` и
+`PAYMENT.CAPTURE.REFUNDED`, `PAYMENT.CAPTURE.REVERSED`,
+`PAYMENT.REFUND.PENDING`, `PAYMENT.REFUND.FAILED` и
 `CHECKOUT.ORDER.APPROVED`
 ([event names](https://developer.paypal.com/api/rest/webhooks/event-names/)).
-`REFUNDED` и `REVERSED` несут ресурс рефанда и маппятся в наблюдение рефанда по
-связанному capture; reversal — это чарджбэк. `CHECKOUT.ORDER.COMPLETED` тоже
+`REFUNDED`/`REVERSED` у capture и события `PAYMENT.REFUND.*` несут ресурс
+рефанда и маппятся в наблюдение рефанда по связанному capture; reversal — это
+чарджбэк, а `PAYMENT.REFUND.FAILED` — так сообщает о провале рефанд, который
+был в ожидании (eCheck). Примера ресурса `REVERSED` PayPal не публикует:
+адаптер читает его как рефанд со ссылкой на capture, а всё остальное отвергает
+`MalformedResponseException` с упоминанием чарджбэка — сверяйте такое событие
+через `retrievePayment()` по capture. `CHECKOUT.ORDER.COMPLETED` тоже
 маппится, но PayPal шлёт его только маркетплейсам и платформам. Подпись PayPal
 не истекает, а `PayPal-Transmission-Time` адаптер не проверяет, поэтому защита
 от replay держится на event store: храните id событий не меньше, чем PayPal

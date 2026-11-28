@@ -19,7 +19,8 @@ use Rasuvaeff\PaymentsPayPal\Internal\PayPalResponseMapper;
 /** @api */
 final readonly class PayPalWebhookPayloadMapper implements WebhookPayloadMapperInterface
 {
-    private const array REFUND_EVENTS = ['PAYMENT.CAPTURE.REFUNDED', 'PAYMENT.CAPTURE.REVERSED'];
+    private const string REVERSED = 'PAYMENT.CAPTURE.REVERSED';
+    private const array REFUND_EVENTS = ['PAYMENT.CAPTURE.REFUNDED', self::REVERSED, 'PAYMENT.REFUND.PENDING', 'PAYMENT.REFUND.FAILED'];
 
     #[\Override]
     public function map(WebhookInput $input, ProviderEventType $type): ObservedPaymentEvent
@@ -113,8 +114,12 @@ final readonly class PayPalWebhookPayloadMapper implements WebhookPayloadMapperI
     }
 
     /**
-     * `PAYMENT.CAPTURE.REFUNDED` and `PAYMENT.CAPTURE.REVERSED` carry the
-     * refund resource; its `up` link names the capture it returns money from.
+     * `PAYMENT.CAPTURE.REFUNDED`, `PAYMENT.REFUND.PENDING` and
+     * `PAYMENT.REFUND.FAILED` carry the refund resource; its `up` link names
+     * the capture it returns money from. PayPal publishes no example of the
+     * `PAYMENT.CAPTURE.REVERSED` resource: it is read the same way, and one
+     * that does not link a capture is refused with a message naming the
+     * chargeback, so it is not lost behind a generic refund error.
      *
      * @param array<string, mixed> $resource
      */
@@ -125,7 +130,9 @@ final readonly class PayPalWebhookPayloadMapper implements WebhookPayloadMapperI
         $capture = isset($resource['links']) ? (new PayPalResponseMapper())->captureReference(payload: $resource) : null;
 
         if (!$capture instanceof \Rasuvaeff\Payments\PaymentReference) {
-            throw new MalformedResponseException('PayPal refund webhook must link the refunded capture');
+            throw new MalformedResponseException($type->name === self::REVERSED
+                ? 'PayPal ' . self::REVERSED . ' resource does not link a capture; a chargeback on resource ' . $refundId . ' needs a capture read to reconcile'
+                : 'PayPal refund webhook must link the refunded capture');
         }
 
         return new ObservedPaymentEvent(
