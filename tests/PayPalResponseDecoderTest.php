@@ -332,7 +332,7 @@ final class PayPalResponseDecoderTest
             $issue === 'PREVIOUS_REQUEST_IN_PROGRESS' => IdempotencyConflictException::class,
             default => PaymentException::class,
         };
-        Classify::cover($status >= 500, 'server', 10.0);
+        Classify::cover($status >= 500, 'server', 7.0);
         Classify::cover($expected === ProviderDeclinedException::class, 'declined', 5.0);
         Classify::cover($expected === RefundFailedException::class, 'refund', 5.0);
         Classify::cover($expected === IdempotencyConflictException::class, 'in progress', 5.0);

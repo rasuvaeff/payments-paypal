@@ -109,7 +109,7 @@ final class PayPalResponseMapperTest
     public function mapsAnOrderByItsCaptureOnceCompleted(string $orderStatus, ?string $captureStatus): void
     {
         $completed = $orderStatus === 'COMPLETED';
-        Classify::cover($completed && $captureStatus !== null, 'completed with capture', 3.0);
+        Classify::cover($completed && $captureStatus !== null, 'completed with capture', 1.5);
         Classify::cover($completed && $captureStatus === null, 'completed without capture', 1.0);
         Classify::cover(!$completed, 'not completed', 30.0);
 

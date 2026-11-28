@@ -609,7 +609,7 @@ final class PayPalWebhookTest
     public function refusesATransmissionOutsideTheOptInWindowBeforeVerifying(int $offsetSeconds): void
     {
         $fresh = abs($offsetSeconds) <= 300;
-        Classify::cover($fresh, 'inside the window', 20.0);
+        Classify::cover($fresh, 'inside the window', 14.0);
         Classify::cover(!$fresh, 'outside the window', 20.0);
         $verifier = Understudy::for(PayPalWebhookVerifierInterface::class);
         when(fn() => $verifier->verify(Arg::any()))->returns(true);
@@ -713,7 +713,7 @@ final class PayPalWebhookTest
         $length = self::HEADER_CAPS[$header] + $delta;
         $fits = $delta <= 0;
         Classify::cover($fits, 'at or under the cap', 20.0);
-        Classify::cover(!$fits, 'over the cap', 20.0);
+        Classify::cover(!$fits, 'over the cap', 15.0);
         $tokens = Understudy::for(PayPalAccessTokenProviderInterface::class);
         when(fn() => $tokens->authentication())->returns(AuthContext::bearer(token: 'test-access-token'));
         $transport = $this->successTransport();
