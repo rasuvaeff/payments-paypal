@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** requires `rasuvaeff/payments` `^0.2` (was `^0.1`, which resolved only to 0.1.0) and `rasuvaeff/payments-testing` `^0.1.2`. Core 0.2 fences webhook claims: `WebhookEventStoreInterface::claim()` returns `?WebhookClaimToken` and `complete()`/`release()` take the token, so a worker whose lease was taken over can no longer release the new owner's live claim. The adapter's own code is unchanged; an application must implement its event store against the 0.2 interface (see the core README), and it can now install this adapter next to the current core.
 - A refund's payment reference is taken from the response first and falls back
   to the request, matching the Stripe adapter.
 - `PayPalOAuthTokenProvider` requires a PSR-20 clock and gained

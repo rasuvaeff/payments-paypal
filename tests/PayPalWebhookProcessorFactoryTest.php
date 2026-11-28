@@ -12,6 +12,7 @@ use Rasuvaeff\Payments\ObservedPaymentEvent;
 use Rasuvaeff\Payments\PaymentProvider;
 use Rasuvaeff\Payments\ProcessedWebhook;
 use Rasuvaeff\Payments\WebhookAcknowledgementPolicy;
+use Rasuvaeff\Payments\WebhookClaimToken;
 use Rasuvaeff\Payments\WebhookEventAcceptanceInterface;
 use Rasuvaeff\Payments\WebhookEventQueueInterface;
 use Rasuvaeff\Payments\WebhookEventStoreInterface;
@@ -101,33 +102,48 @@ final class PayPalWebhookProcessorFactoryTest
 
 final class InMemoryEventStore implements WebhookEventStoreInterface
 {
-    /** @var array<string, true> */
+    /** @var array<string, WebhookClaimToken> */
     private array $claims = [];
 
+    /** @var array<string, true> */
+    private array $completed = [];
+
     #[\Override]
-    public function claim(PaymentProvider $provider, string $providerEventId): bool
+    public function claim(PaymentProvider $provider, string $providerEventId): ?WebhookClaimToken
     {
         $key = $provider->value . ':' . $providerEventId;
 
-        if (isset($this->claims[$key])) {
-            return false;
+        if (isset($this->claims[$key]) || isset($this->completed[$key])) {
+            return null;
         }
 
-        $this->claims[$key] = true;
-
-        return true;
+        return $this->claims[$key] = WebhookClaimToken::generate();
     }
 
     #[\Override]
-    public function complete(PaymentProvider $provider, string $providerEventId): void
+    public function complete(PaymentProvider $provider, string $providerEventId, WebhookClaimToken $token): void
     {
-        $this->claims[$provider->value . ':' . $providerEventId] = true;
+        $key = $provider->value . ':' . $providerEventId;
+
+        if ($this->owns(key: $key, token: $token)) {
+            unset($this->claims[$key]);
+            $this->completed[$key] = true;
+        }
     }
 
     #[\Override]
-    public function release(PaymentProvider $provider, string $providerEventId): void
+    public function release(PaymentProvider $provider, string $providerEventId, WebhookClaimToken $token): void
     {
-        unset($this->claims[$provider->value . ':' . $providerEventId]);
+        $key = $provider->value . ':' . $providerEventId;
+
+        if ($this->owns(key: $key, token: $token)) {
+            unset($this->claims[$key]);
+        }
+    }
+
+    private function owns(string $key, WebhookClaimToken $token): bool
+    {
+        return isset($this->claims[$key]) && $this->claims[$key]->equals($token);
     }
 }
 
