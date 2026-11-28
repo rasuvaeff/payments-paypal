@@ -57,7 +57,7 @@ final class PayPalResponseMapperTest
         Assert::same($attempt->rawStatus, $status);
         Assert::same($attempt->failure instanceof \Rasuvaeff\Payments\PaymentFailure, $expected === PaymentState::Failed);
         Assert::true($attempt->capturedAmount?->equals(new Money(
-            minorUnits: $expected === PaymentState::Succeeded ? 2599 : 0,
+            minorUnits: $status === 'COMPLETED' ? 2599 : 0,
             currency: 'USD',
         )) ?? false);
     }
@@ -96,7 +96,7 @@ final class PayPalResponseMapperTest
 
         if ($completed) {
             Assert::same($attempt->state === PaymentState::Succeeded, in_array($captureStatus, self::SUCCEEDED, strict: true));
-            Assert::same(!$attempt->capturedAmount instanceof \Rasuvaeff\Payments\Money, $captureStatus === null);
+            Assert::true($attempt->capturedAmount?->equals(new Money(minorUnits: $captureStatus === 'COMPLETED' ? 2599 : 0, currency: 'USD')) ?? false);
         } else {
             Assert::true($attempt->capturedAmount?->equals(new Money(minorUnits: 0, currency: 'USD')) ?? false);
         }

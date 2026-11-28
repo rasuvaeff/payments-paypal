@@ -165,10 +165,10 @@ $processor = PayPalWebhookProcessorFactory::create(
 - `retrievePayment()` принимает ссылку `order` (`/v2/checkout/orders/{id}`)
   или ссылку `capture`, которую возвращает `capturePayment()`
   (`/v2/payments/captures/{id}`), так что `PENDING` capture можно отслеживать.
-- `PaymentAttempt::$capturedAmount` — сумма capture, когда он `COMPLETED` (или
-  позже возвращён), ноль, пока он ждёт, отклонён или упал, и для ещё не
-  завершённого заказа; `null` — для завершённого заказа, в ответе которого
-  capture нет.
+- `PaymentAttempt::$capturedAmount` (таблица ядра): сумма capture заказа со
+  статусом `COMPLETED`, ноль, если такого нет — capture ждёт, отклонён, упал
+  или возвращён, либо заказ не оплачен; в ответе capture — его сумма при
+  `COMPLETED`, иначе ноль.
 
 ### Идемпотентность, таймауты и ретраи
 

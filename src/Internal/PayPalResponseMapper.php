@@ -79,11 +79,9 @@ final readonly class PayPalResponseMapper
             requestInfo: $requestInfo,
             failure: $this->failure(payload: $source, status: $rawStatus),
             nextAction: $this->approvalLink(payload: $payload),
-            capturedAmount: match (true) {
-                $capture !== null => $this->capturedAmount(capture: $capture, status: $rawStatus),
-                $status === self::ORDER_COMPLETED => null,
-                default => new Money(minorUnits: 0, currency: $amount->currency),
-            },
+            capturedAmount: $capture !== null
+                ? $this->capturedAmount(capture: $capture, status: $rawStatus)
+                : new Money(minorUnits: 0, currency: $amount->currency),
         );
     }
 
@@ -135,9 +133,9 @@ final readonly class PayPalResponseMapper
     }
 
     /**
-     * What a capture has taken: its amount once it completed (a later refund
-     * is a separate resource), nothing while it is pending or after it was
-     * declined or failed.
+     * What a capture has taken (core 0.3 table): its amount when its status
+     * is COMPLETED, zero otherwise — pending, declined and failed have taken
+     * nothing, and a refunded capture's money went back.
      *
      * @param array<string, mixed> $capture
      */
@@ -145,7 +143,7 @@ final readonly class PayPalResponseMapper
     {
         $amount = PayPalMoney::decode(payload: PayPalPayload::object(payload: $capture, key: 'amount'));
 
-        return in_array($status, ['COMPLETED', 'PARTIALLY_REFUNDED', 'REFUNDED'], strict: true)
+        return $status === 'COMPLETED'
             ? $amount
             : new Money(minorUnits: 0, currency: $amount->currency);
     }

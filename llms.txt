@@ -12,9 +12,8 @@ Install: `composer require rasuvaeff/payments-paypal`
 - `PayPal-Request-Id` (= `idempotencyKey`) is at most 108 characters; longer
   throws before any request. A create without a key sends the core's UUID.
 - `retrievePayment()` accepts `order` and `capture` references.
-- `capturedAmount`: capture amount once COMPLETED/refunded, 0 while
-  pending/declined/failed or before completion, null if a completed order
-  shows no capture.
+- `capturedAmount`: amount of the COMPLETED capture, 0 otherwise (pending,
+  declined, failed, refunded, no capture).
 - Webhooks: PAYMENT.CAPTURE.COMPLETED/PENDING/DECLINED/DENIED/REFUNDED/REVERSED,
   CHECKOUT.ORDER.APPROVED/COMPLETED; REFUNDED/REVERSED map to a refund
   observation of the linked capture.

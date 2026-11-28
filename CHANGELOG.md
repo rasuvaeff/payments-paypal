@@ -28,8 +28,8 @@ first release.
 
 - `retrievePayment()` with a `capture` reference reads
   `/v2/payments/captures/{id}`, so a `PENDING` capture can be followed.
-- `PaymentAttempt::$capturedAmount` (core 0.3): the capture's amount once
-  completed, zero while pending, declined or failed.
+- `PaymentAttempt::$capturedAmount` (core 0.3 table): the amount of the
+  `COMPLETED` capture, zero otherwise.
 - Webhooks `PAYMENT.CAPTURE.DECLINED` (Payments v2 name; `DENIED` kept),
   `PAYMENT.CAPTURE.REFUNDED` and `PAYMENT.CAPTURE.REVERSED`, the last two
   mapped to refund observations of the linked capture.

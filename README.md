@@ -166,10 +166,10 @@ takes without decimals ([PayPal currency codes](https://developer.paypal.com/ref
 - `retrievePayment()` takes an `order` reference (`/v2/checkout/orders/{id}`)
   or the `capture` reference `capturePayment()` returns
   (`/v2/payments/captures/{id}`), so a `PENDING` capture can be followed.
-- `PaymentAttempt::$capturedAmount` is the capture's amount once it is
-  `COMPLETED` (or later refunded), zero while it is pending, declined or failed
-  and for an order not yet completed, and `null` for a completed order whose
-  response shows no capture.
+- `PaymentAttempt::$capturedAmount` (core table): the amount of the order's
+  capture with status `COMPLETED`, zero when there is none — pending,
+  declined, failed or refunded captures and uncaptured orders; on a capture
+  response, its amount when `COMPLETED`, zero otherwise.
 
 ### Idempotency, timeouts and retries
 
