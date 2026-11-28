@@ -17,7 +17,10 @@ contract suite comes from `rasuvaeff/payments-testing` `^0.2` (dev).
   reference, so a `PENDING` capture can be followed), full and partial refunds
   and refund retrieval. The approval link is read from `rel=approve` or
   `rel=payer-action`.
-- `PaymentAttempt::$capturedAmount`, the gross captured amount.
+- `PaymentAttempt::$capturedAmount`, the gross captured amount: a capture
+  `COMPLETED`, `PARTIALLY_REFUNDED` or `REFUNDED` counts its amount (refunds
+  never reduce it, as Stripe's `amount_received`), `PENDING`, `DECLINED` and
+  `FAILED` count zero, and `null` means the response does not say.
 - OAuth: `PayPalOAuthTokenProvider` (reports the expiry PayPal returned as
   `PayPalAccessToken::$expiresAt`), `PayPalCachedTokenProvider` (in-process,
   refreshes a configurable safety margin before expiry) and

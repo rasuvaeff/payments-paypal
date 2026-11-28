@@ -165,10 +165,13 @@ $processor = PayPalWebhookProcessorFactory::create(
 - `retrievePayment()` принимает ссылку `order` (`/v2/checkout/orders/{id}`)
   или ссылку `capture`, которую возвращает `capturePayment()`
   (`/v2/payments/captures/{id}`), так что `PENDING` capture можно отслеживать.
-- `PaymentAttempt::$capturedAmount` (таблица ядра): сумма capture заказа со
-  статусом `COMPLETED`, ноль, если такого нет — capture ждёт, отклонён, упал
-  или возвращён, либо заказ не оплачен; в ответе capture — его сумма при
-  `COMPLETED`, иначе ноль.
+- `PaymentAttempt::$capturedAmount` — захваченная сумма брутто, как
+  `amount_received` у Stripe: рефанды её не уменьшают. Capture в статусе
+  `COMPLETED`, `PARTIALLY_REFUNDED` или `REFUNDED` даёт полную сумму (рефанды —
+  отдельные ресурсы, сверяйте их через `RefundAttempt`); `PENDING`, `DECLINED`
+  и `FAILED` — ноль, как и ещё не захваченный заказ; `null`, если ответ не
+  говорит, — заказ `COMPLETED` без capture в ответе или недокументированный
+  статус capture.
 
 ### Идемпотентность, таймауты и ретраи
 

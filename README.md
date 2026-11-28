@@ -166,10 +166,13 @@ takes without decimals ([PayPal currency codes](https://developer.paypal.com/ref
 - `retrievePayment()` takes an `order` reference (`/v2/checkout/orders/{id}`)
   or the `capture` reference `capturePayment()` returns
   (`/v2/payments/captures/{id}`), so a `PENDING` capture can be followed.
-- `PaymentAttempt::$capturedAmount` (core table): the amount of the order's
-  capture with status `COMPLETED`, zero when there is none — pending,
-  declined, failed or refunded captures and uncaptured orders; on a capture
-  response, its amount when `COMPLETED`, zero otherwise.
+- `PaymentAttempt::$capturedAmount` is the gross captured amount, as Stripe's
+  `amount_received`: refunds never reduce it. A capture `COMPLETED`,
+  `PARTIALLY_REFUNDED` or `REFUNDED` counts its full amount (the refunds are
+  their own resources — reconcile them through `RefundAttempt`); `PENDING`,
+  `DECLINED` and `FAILED` count zero, as does an order not yet captured;
+  `null` when the response does not say — a `COMPLETED` order that shows no
+  capture, or an undocumented capture status.
 
 ### Idempotency, timeouts and retries
 

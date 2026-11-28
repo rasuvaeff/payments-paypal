@@ -79,9 +79,13 @@ final readonly class PayPalResponseMapper
             requestInfo: $requestInfo,
             failure: $this->failure(payload: $source, status: $rawStatus),
             nextAction: $this->approvalLink(payload: $payload),
-            capturedAmount: $capture !== null
-                ? $this->capturedAmount(capture: $capture, status: $rawStatus)
-                : new Money(minorUnits: 0, currency: $amount->currency),
+            capturedAmount: match (true) {
+                $capture !== null => $this->capturedAmount(capture: $capture, status: $rawStatus),
+                // A completed order whose capture the response does not show
+                // has taken something this response does not say.
+                $status === self::ORDER_COMPLETED => null,
+                default => new Money(minorUnits: 0, currency: $amount->currency),
+            },
         );
     }
 
@@ -133,19 +137,23 @@ final readonly class PayPalResponseMapper
     }
 
     /**
-     * What a capture has taken (core 0.3 table): its amount when its status
-     * is COMPLETED, zero otherwise — pending, declined and failed have taken
-     * nothing, and a refunded capture's money went back.
+     * The gross amount a capture has taken, as Stripe's `amount_received`:
+     * refunds never reduce it, so a `PARTIALLY_REFUNDED` or `REFUNDED`
+     * capture still counts its amount — the refund is its own resource and
+     * reconciles through `RefundAttempt`. `PENDING`, `DECLINED`, `DENIED` and
+     * `FAILED` have taken nothing; an undocumented status does not say.
      *
      * @param array<string, mixed> $capture
      */
-    private function capturedAmount(array $capture, string $status): Money
+    private function capturedAmount(array $capture, string $status): ?Money
     {
         $amount = PayPalMoney::decode(payload: PayPalPayload::object(payload: $capture, key: 'amount'));
 
-        return $status === 'COMPLETED'
-            ? $amount
-            : new Money(minorUnits: 0, currency: $amount->currency);
+        return match ($status) {
+            'COMPLETED', 'PARTIALLY_REFUNDED', 'REFUNDED' => $amount,
+            'PENDING', 'DECLINED', 'DENIED', 'FAILED' => new Money(minorUnits: 0, currency: $amount->currency),
+            default => null,
+        };
     }
 
     /**

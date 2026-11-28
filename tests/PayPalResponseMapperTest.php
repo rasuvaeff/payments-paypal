@@ -28,10 +28,34 @@ final class PayPalResponseMapperTest
     private const array FAILED = ['DECLINED', 'DENIED', 'FAILED'];
 
     /**
+     * The gross captured amount of a capture in this status (owner decision,
+     * Stripe `amount_received` semantics): refunds never reduce it, a pending
+     * or unsuccessful capture has taken nothing, and an undocumented status
+     * does not say.
+     */
+    public static function expectedCapturedMinorUnits(string $status): ?int
+    {
+        return match (true) {
+            in_array($status, self::SUCCEEDED, strict: true) => 2599,
+            $status === 'PENDING', in_array($status, self::FAILED, strict: true) => 0,
+            default => null,
+        };
+    }
+
+    private static function capturedAs(?Money $captured, ?int $minorUnits): bool
+    {
+        return $minorUnits === null
+            ? $captured === null
+            : $captured?->equals(new Money(minorUnits: $minorUnits, currency: 'USD')) ?? false;
+    }
+
+    /**
      * Adapter property: a capture's state is the documented table's, and a
      * capture that is pending, declined, failed or unknown is never
-     * `Succeeded`. What it has taken is its amount once it completed and zero
-     * otherwise.
+     * `Succeeded`. What it has taken is its gross amount once it completed —
+     * refunds do not reduce it — zero while pending or after a decline, and
+     * unknown for an undocumented status. A succeeded capture has always
+     * taken its full amount.
      */
     #[Property(runs: 300, generators: [PayPalGenerators::class, 'captureStatus'])]
     public function mapsEveryCaptureStatusPerTheTable(string $status): void
@@ -46,6 +70,7 @@ final class PayPalResponseMapperTest
         Classify::cover($expected === PaymentState::Failed, 'failed', 10.0);
         Classify::cover($status === 'PENDING', 'pending', 5.0);
         Classify::cover($expected === null, 'undocumented', 5.0);
+        Classify::cover(in_array($status, ['PARTIALLY_REFUNDED', 'REFUNDED'], strict: true), 'refunded', 3.0);
 
         $attempt = (new PayPalResponseMapper())->captureAttempt(
             payload: $this->capture(status: $status),
@@ -56,10 +81,21 @@ final class PayPalResponseMapperTest
         Assert::same($attempt->state, $expected ?? PaymentState::Pending);
         Assert::same($attempt->rawStatus, $status);
         Assert::same($attempt->failure instanceof \Rasuvaeff\Payments\PaymentFailure, $expected === PaymentState::Failed);
-        Assert::true($attempt->capturedAmount?->equals(new Money(
-            minorUnits: $status === 'COMPLETED' ? 2599 : 0,
-            currency: 'USD',
-        )) ?? false);
+        Assert::true(self::capturedAs($attempt->capturedAmount, self::expectedCapturedMinorUnits(status: $status)));
+
+        if ($attempt->state === PaymentState::Succeeded) {
+            Assert::true($attempt->capturedAmount?->equals($attempt->amount) ?? false);
+        }
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function mapsEveryCaptureStatusPerTheTableExamples(): iterable
+    {
+        yield 'partially refunded keeps its gross amount' => ['PARTIALLY_REFUNDED'];
+        yield 'refunded keeps its gross amount' => ['REFUNDED'];
+        yield 'pending has taken nothing' => ['PENDING'];
+        yield 'declined has taken nothing' => ['DECLINED'];
+        yield 'undocumented does not say' => ['ON_HOLD'];
     }
 
     /**
@@ -96,7 +132,10 @@ final class PayPalResponseMapperTest
 
         if ($completed) {
             Assert::same($attempt->state === PaymentState::Succeeded, in_array($captureStatus, self::SUCCEEDED, strict: true));
-            Assert::true($attempt->capturedAmount?->equals(new Money(minorUnits: $captureStatus === 'COMPLETED' ? 2599 : 0, currency: 'USD')) ?? false);
+            Assert::true(self::capturedAs(
+                $attempt->capturedAmount,
+                $captureStatus === null ? null : self::expectedCapturedMinorUnits(status: $captureStatus),
+            ));
         } else {
             Assert::true($attempt->capturedAmount?->equals(new Money(minorUnits: 0, currency: 'USD')) ?? false);
         }
@@ -108,6 +147,8 @@ final class PayPalResponseMapperTest
         yield 'completed, capture pending (eCheck)' => ['COMPLETED', 'PENDING'];
         yield 'completed, capture declined' => ['COMPLETED', 'DECLINED'];
         yield 'completed, no capture shown' => ['COMPLETED', null];
+        yield 'completed, capture partially refunded' => ['COMPLETED', 'PARTIALLY_REFUNDED'];
+        yield 'completed, capture refunded' => ['COMPLETED', 'REFUNDED'];
         yield 'approved' => ['APPROVED', null];
     }
 
