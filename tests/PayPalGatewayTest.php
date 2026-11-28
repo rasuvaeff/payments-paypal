@@ -559,8 +559,14 @@ final class PayPalGatewayTest
         Assert::same($request->getHeaderLine('Authorization'), 'Bearer test-access-token');
         Assert::same($request->getHeaderLine('PayPal-Request-Id'), $idempotencyKey ?? '');
 
-        if ($body === []) {
+        if ($method === 'GET') {
+            // A retrieve carries no body and no media type: a spec-validating
+            // server answers 415 to a GET with `{}` and application/json.
+            Assert::same((string) $request->getBody(), '');
+            Assert::false($request->hasHeader('Content-Type'));
+        } elseif ($body === []) {
             Assert::same($this->decodedBody($request), []);
+            Assert::same($request->getHeaderLine('Content-Type'), 'application/json');
         } else {
             Assert::same($this->decodedBody($request), $body);
         }
