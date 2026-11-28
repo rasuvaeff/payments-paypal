@@ -67,6 +67,21 @@ No PHP/Composer on the host. Use `make build`, `make test`, `make mutation`,
 - `examples/` is public contract and must remain runnable.
 - CI workflows are SHA-pinned, use least privileges and disable persisted checkout credentials.
 
+## Before the first tag
+
+The first release is 0.1.0; the release PR renames `## Unreleased` to
+`## 0.1.0 — date`. Order matters:
+
+- `rasuvaeff/payments` 0.3.0 and `rasuvaeff/payments-testing` 0.2.0 must be on
+  Packagist first. `composer.json` requires `^0.3` / `^0.2`; until they are
+  published every CI job fails at `composer install`, and the tag goes only on
+  a green CI. Locally the branches are consumed through a path-repository
+  overlay (`COMPOSER=composer.local.json`, git-excluded).
+- One `composer test:integration` run against the sandbox through every step
+  (create → approve → capture → refund → recorded webhook delivery); record a
+  real `PAYMENT.CAPTURE.REVERSED` delivery into `fixtures/v1/` if one can be
+  produced (its resource shape is unverified).
+
 ## When you finish
 
 Update `README.md`, `README.ru.md`, `llms.txt`, fixtures/examples as needed, then
