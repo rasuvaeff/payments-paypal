@@ -8,9 +8,8 @@ use Rasuvaeff\Payments\MalformedResponseException;
 use Rasuvaeff\Payments\Money;
 use Rasuvaeff\PaymentsPayPal\Internal\PayPalMoney;
 use Rasuvaeff\PaymentsPayPal\Internal\PayPalPayload;
-use Rasuvaeff\PropertyTesting\ArbitraryInterface;
+use Rasuvaeff\PaymentsPayPal\Tests\Support\PayPalCurrencyOracle;
 use Rasuvaeff\PropertyTesting\Classify;
-use Rasuvaeff\PropertyTesting\Gen;
 use Rasuvaeff\PropertyTesting\Property;
 use Testo\Assert;
 use Testo\Codecov\Covers;
@@ -28,8 +27,6 @@ use Testo\Test;
 #[Covers(PayPalPayload::class)]
 final class PayPalMoneyTest
 {
-    private const array ZERO_DECIMAL_AT_PAYPAL = ['HUF', 'TWD'];
-
     #[DataProvider('wireProvider')]
     public function convertsToPayPalsValue(Money $money, string $value): void
     {
@@ -83,49 +80,68 @@ final class PayPalMoneyTest
     }
 
     /**
-     * Any amount either round-trips exactly through PayPal's value string or
-     * is refused before a request: never a different amount on the wire.
+     * Any amount either reaches PayPal as exactly the `value` its currency
+     * page calls for, or is refused before a request, and reads back as the
+     * same money. The expectation comes from
+     * `fixtures/currencies/paypal-amounts.json` (ISO 4217 exponents and
+     * PayPal's currency-codes page), not from the adapter's tables.
      */
-    #[Property(runs: 300)]
-    public function roundTripsOrRefusesBeforeTheRequest(Money $money): void
+    #[Property(runs: 300, generators: [PayPalCurrencyOracle::class, 'moneyProperty'])]
+    public function sendsWhatPayPalsCurrencyPageCallsFor(Money $money): void
     {
-        $wholeUnits = in_array($money->currency, self::ZERO_DECIMAL_AT_PAYPAL, strict: true);
-        $refused = $wholeUnits && $money->minorUnits % 100 !== 0;
-        Classify::cover($wholeUnits && !$refused, 'HUF/TWD whole units', 1.0);
-        Classify::cover($refused, 'HUF/TWD fraction refused', 5.0);
-        Classify::cover(!$wholeUnits, 'ISO exponent', 30.0);
+        $expected = PayPalCurrencyOracle::expectedValue(money: $money);
+        $scaled = PayPalCurrencyOracle::wireDecimals(currency: $money->currency) !== PayPalCurrencyOracle::isoExponent(currency: $money->currency);
+        Classify::cover($scaled && $expected !== null, 'whole units (HUF, TWD)', 3.0);
+        Classify::cover($expected === null, 'fraction refused', 5.0);
+        Classify::cover(!$scaled, 'ISO exponent', 30.0);
 
         try {
             $value = PayPalMoney::encode(money: $money);
         } catch (\InvalidArgumentException) {
-            Assert::true($refused);
+            Assert::null($expected);
 
             return;
         }
 
-        Assert::false($refused);
+        Assert::same($value, $expected);
         Assert::true(PayPalMoney::decode(payload: ['currency_code' => $money->currency, 'value' => $value])->equals($money));
     }
 
-    /** @return array<string, ArbitraryInterface> */
-    public static function roundTripsOrRefusesBeforeTheRequestGenerators(): array
-    {
-        return [
-            'money' => Gen::forClass(Money::class, overrides: [
-                'minorUnits' => Gen::intBetween(0, 1_000_000_000_000),
-                'currency' => Gen::elements(['USD', 'EUR', 'JPY', 'KWD', 'HUF', 'TWD']),
-            ]),
-        ];
-    }
-
     /** @return iterable<string, array{Money}> */
-    public static function roundTripsOrRefusesBeforeTheRequestExamples(): iterable
+    public static function sendsWhatPayPalsCurrencyPageCallsForExamples(): iterable
     {
         yield 'HUF whole' => [new Money(minorUnits: 100_000, currency: 'HUF')];
         yield 'HUF fraction' => [new Money(minorUnits: 100_045, currency: 'HUF')];
         yield 'TWD whole' => [new Money(minorUnits: 80_000, currency: 'TWD')];
         yield 'JPY' => [new Money(minorUnits: 500, currency: 'JPY')];
-        yield 'KWD' => [new Money(minorUnits: 5124, currency: 'KWD')];
+        yield 'USD cents' => [new Money(minorUnits: 5, currency: 'USD')];
+    }
+
+    /**
+     * Pins the currencies whose PayPal `value` differs from the ISO minor
+     * unit, computed from the copied sources: a change on PayPal's page or in
+     * ISO 4217 fails here first.
+     */
+    public function knowsEveryCurrencyWhosePayPalValueDiffersFromIso(): void
+    {
+        $differing = array_values(array_filter(
+            PayPalCurrencyOracle::data()['paypalCurrencies'],
+            static fn(string $currency): bool => PayPalCurrencyOracle::wireDecimals(currency: $currency) !== PayPalCurrencyOracle::isoExponent(currency: $currency),
+        ));
+
+        Assert::same($differing, ['HUF', 'TWD']);
+    }
+
+    /**
+     * Currencies off PayPal's list keep their ISO exponent (the adapter does
+     * not refuse them; PayPal does): three-exponent KWD round-trips.
+     */
+    public function keepsTheIsoExponentOffPayPalsList(): void
+    {
+        $money = new Money(minorUnits: 5124, currency: 'KWD');
+
+        Assert::same(PayPalMoney::encode(money: $money), '5.124');
+        Assert::true(PayPalMoney::decode(payload: ['currency_code' => 'KWD', 'value' => '5.124'])->equals($money));
     }
 
     public function readsDecodedJsonObjectsAndRefusesOtherShapes(): void

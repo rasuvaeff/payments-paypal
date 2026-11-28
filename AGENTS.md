@@ -21,6 +21,10 @@ No PHP/Composer on the host. Use `make build`, `make test`, `make mutation`,
 
 ## Invariants & gotchas
 
+- Every amount crosses `Internal\PayPalMoney`. `PayPalMoneyTest` checks it
+  against `fixtures/currencies/paypal-amounts.json` (ISO 4217 + PayPal's
+  currency-codes page copied as data): refresh that file from the sources,
+  never from `src/`.
 - Order references use kind `order`; successful capture operations return kind `capture`; refunds require capture references.
 - **Verification sends the received bytes verbatim.** `PayPalApiWebhookVerifier`
   splices `$input->rawBody` into the verify request through
