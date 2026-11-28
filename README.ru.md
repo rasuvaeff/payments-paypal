@@ -37,6 +37,7 @@ decoder ошибок PayPal из PSR-реализаций:
 
 ```php
 use Rasuvaeff\PaymentsPayPal\PayPalCredentials;
+use Rasuvaeff\PaymentsPayPal\PayPalGatewayConfig;
 use Rasuvaeff\PaymentsPayPal\PayPalGatewayFactory;
 
 $gateway = PayPalGatewayFactory::withCachedOAuth(
@@ -173,6 +174,10 @@ $processor = PayPalWebhookProcessorFactory::create(
 - Только автоматический capture: `CaptureMethod::Manual` (авторизовать сейчас,
   списать потом) отвергается; void/cancel нет.
 - Частичного capture нет: `CapturePaymentRequest::$amount` отвергается.
+- `CreateRefundRequest::$reason` уходит в PayPal как `note_to_payer`, который
+  **видит покупатель** в уведомлении о возврате. Передавайте причину,
+  написанную для клиента, или никакую; внутренние причины (признаки
+  мошенничества, риск чарджбэка) храните у себя.
 - Одна purchase unit и один capture на заказ (см. ниже).
 - `retrievePayment()` принимает ссылку `order` (`/v2/checkout/orders/{id}`)
   или ссылку `capture`, которую возвращает `capturePayment()`

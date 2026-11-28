@@ -13,6 +13,8 @@ Install: `composer require rasuvaeff/payments-paypal`
   create/capture (Orders v2); longer throws before any request. Refund
   (Payments v2, 10000) takes any core key (255). A create without a key sends the core's UUID.
 - `retrievePayment()` accepts `order` and `capture` references.
+- `CreateRefundRequest::$reason` becomes `note_to_payer`, shown to the buyer:
+  never pass an internal reason.
 - `capturedAmount`: gross captured amount, refunds never reduce it. Capture
   COMPLETED/PARTIALLY_REFUNDED/REFUNDED → its amount; PENDING/DECLINED/FAILED
   and uncaptured orders → 0; COMPLETED order without a capture shown or an

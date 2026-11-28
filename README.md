@@ -38,6 +38,7 @@ builder and the PayPal error-envelope decoder from PSR implementations:
 
 ```php
 use Rasuvaeff\PaymentsPayPal\PayPalCredentials;
+use Rasuvaeff\PaymentsPayPal\PayPalGatewayConfig;
 use Rasuvaeff\PaymentsPayPal\PayPalGatewayFactory;
 
 $gateway = PayPalGatewayFactory::withCachedOAuth(
@@ -174,6 +175,10 @@ takes without decimals ([PayPal currency codes](https://developer.paypal.com/ref
 - Capture mode is automatic only: `CaptureMethod::Manual` (authorize now,
   capture later) is refused; there is no void/cancel.
 - No partial capture: `CapturePaymentRequest::$amount` is refused.
+- `CreateRefundRequest::$reason` goes to PayPal as `note_to_payer`, which the
+  **buyer sees** in PayPal's refund notification. Pass a reason written for
+  the customer, or none; keep internal reasons (fraud flags, chargeback risk)
+  in your own records.
 - One purchase unit and one capture per order (see below).
 - `retrievePayment()` takes an `order` reference (`/v2/checkout/orders/{id}`)
   or the `capture` reference `capturePayment()` returns
