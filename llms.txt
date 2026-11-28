@@ -98,7 +98,7 @@ $gateway = PayPalGatewayFactory::withCachedOAuth(
 // with any PayPalAccessTokenProviderInterface.
 
 $processor = PayPalWebhookProcessorFactory::create(
-    webhookId: 'WH_...',
+    webhookId: '8PT597110X687430LKGECATA', // webhook (subscription) id: [A-Za-z0-9]{1,50}, not an event's WH-… id
     accessTokenProvider: $tokenProvider,
     client: $psr18Client,
     requestFactory: $psr17Factory,

@@ -123,7 +123,7 @@ use Rasuvaeff\Payments\QueuedWebhookEventAcceptance;
 use Rasuvaeff\PaymentsPayPal\PayPalWebhookProcessorFactory;
 
 $processor = PayPalWebhookProcessorFactory::create(
-    webhookId: 'WH_...',
+    webhookId: '8PT597110X687430LKGECATA', // the webhook's id from the Developer Dashboard
     accessTokenProvider: $cache,        // or any token provider
     client: $psr18Client,
     requestFactory: $psr17Factory,
@@ -132,6 +132,11 @@ $processor = PayPalWebhookProcessorFactory::create(
     eventAcceptance: new QueuedWebhookEventAcceptance(queue: $queue),
 );
 ```
+
+The webhook id is the id of the webhook subscription (letters and digits, at
+most 50, as the verification endpoint requires), not the `WH-…` id of an
+event; the constructor refuses anything else with `InvalidArgumentException`
+rather than letting every delivery fail verification.
 
 Subscribe the webhook to `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.PENDING`,
 `PAYMENT.CAPTURE.DECLINED` (`DENIED` is the Payments v1 name and is still

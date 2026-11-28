@@ -36,7 +36,11 @@ final readonly class PayPalApiWebhookVerifier implements PayPalWebhookVerifierIn
         private ResponseDecoderInterface $responseDecoder,
         private PayPalGatewayConfig $config = new PayPalGatewayConfig(),
     ) {
-        if ($webhookId === '' || strlen($webhookId) > 255 || preg_match('/^[A-Za-z0-9_-]+\z/', $webhookId) !== 1) {
+        // verify-webhook-signature takes `^[a-zA-Z0-9]+$`, at most 50
+        // characters (paypal-rest-api-specifications,
+        // notifications_webhooks_v1.json); anything else would be refused on
+        // every delivery instead of once, here.
+        if ($webhookId === '' || preg_match('/^[A-Za-z0-9]{1,50}\z/', $webhookId) !== 1) {
             throw new \InvalidArgumentException('PayPal webhook id has invalid format');
         }
         $this->webhookId = $webhookId;

@@ -124,7 +124,7 @@ final class PayPalWebhookTest
     {
         $factory = new Psr17Factory();
         $transport = $this->successTransport();
-        $verifier = new PayPalApiWebhookVerifier(webhookId: 'WH_ID_1', accessTokenProvider: new FixedTokenProvider(), transport: $transport, requestBuilder: new JsonRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder());
+        $verifier = new PayPalApiWebhookVerifier(webhookId: '8PT597110X687430LKGECATA', accessTokenProvider: new FixedTokenProvider(), transport: $transport, requestBuilder: new JsonRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder());
         Assert::true($verifier->verify(input: $this->input()));
 
         $sent = Arg::captor(RequestInterface::class);
@@ -142,7 +142,7 @@ final class PayPalWebhookTest
             'transmission_id' => 'transmission-1',
             'transmission_sig' => 'signature-1',
             'transmission_time' => '2026-08-04T10:01:00Z',
-            'webhook_id' => 'WH_ID_1',
+            'webhook_id' => '8PT597110X687430LKGECATA',
             'webhook_event' => ['id' => 'WH_EVENT_1', 'event_type' => 'PAYMENT.CAPTURE.COMPLETED', 'create_time' => '2026-08-04T10:01:00Z', 'resource' => ['id' => 'CAPTURE_1', 'status' => 'COMPLETED', 'amount' => ['currency_code' => 'USD', 'value' => '25.99']]],
         ]);
         Assert::string((string) $request->getBody())
@@ -162,7 +162,7 @@ final class PayPalWebhookTest
         $transport = $this->successTransport();
         $raw = '{"id":"WH_EVENT_1","note":"Café","custom":{},"rate":1.50,"event_type":"PAYMENT.CAPTURE.COMPLETED"}';
         $verifier = new PayPalApiWebhookVerifier(
-            webhookId: 'WH_ID_1',
+            webhookId: '8PT597110X687430LKGECATA',
             accessTokenProvider: new FixedTokenProvider(),
             transport: $transport,
             requestBuilder: new JsonRequestBuilder(requestFactory: $factory, streamFactory: $factory),
@@ -188,7 +188,7 @@ final class PayPalWebhookTest
     public function networkVerifierAcceptsOnlySuccessfulVerification(): void
     {
         $verifier = fn(string $body) => new PayPalApiWebhookVerifier(
-            webhookId: 'WH_ID_1',
+            webhookId: '8PT597110X687430LKGECATA',
             accessTokenProvider: new FixedTokenProvider(),
             transport: $this->transportReturning(new Response(status: 200, body: $body)),
             requestBuilder: new JsonRequestBuilder(requestFactory: new Psr17Factory(), streamFactory: new Psr17Factory()),
@@ -205,7 +205,7 @@ final class PayPalWebhookTest
         $factory = new Psr17Factory();
         $transport = Understudy::for(TransportInterface::class);
         $verifier = new PayPalApiWebhookVerifier(
-            webhookId: 'WH_ID_1',
+            webhookId: '8PT597110X687430LKGECATA',
             accessTokenProvider: new FixedTokenProvider(),
             transport: $transport,
             requestBuilder: new JsonRequestBuilder(requestFactory: $factory, streamFactory: $factory),
@@ -253,7 +253,7 @@ final class PayPalWebhookTest
     {
         $factory = new Psr17Factory();
         $transport = $this->successTransport();
-        $verifier = new PayPalApiWebhookVerifier(webhookId: 'WH_ID_1', accessTokenProvider: new FixedTokenProvider(), transport: $transport, requestBuilder: new JsonRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder());
+        $verifier = new PayPalApiWebhookVerifier(webhookId: '8PT597110X687430LKGECATA', accessTokenProvider: new FixedTokenProvider(), transport: $transport, requestBuilder: new JsonRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder());
 
         Assert::false($verifier->verify(input: new WebhookInput(rawBody: '{"id":"WH_EVENT_1"}', provider: new PaymentProvider(value: 'stripe'), headers: $this->input()->headers())));
         Understudy::unused($transport);
@@ -263,7 +263,7 @@ final class PayPalWebhookTest
     {
         $factory = new Psr17Factory();
         $transport = $this->successTransport();
-        $verifier = new PayPalApiWebhookVerifier(webhookId: str_repeat('w', 255), accessTokenProvider: new FixedTokenProvider(), transport: $transport, requestBuilder: new JsonRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder());
+        $verifier = new PayPalApiWebhookVerifier(webhookId: str_repeat('w', 50), accessTokenProvider: new FixedTokenProvider(), transport: $transport, requestBuilder: new JsonRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder());
 
         $input = new WebhookInput(rawBody: '{"id":"WH_EVENT_1"}', provider: new PaymentProvider(value: 'paypal'), headers: [
             'PayPal-Auth-Algo' => 'SHA256withRSA',
@@ -280,7 +280,7 @@ final class PayPalWebhookTest
     {
         $factory = new Psr17Factory();
         $verifier = new PayPalApiWebhookVerifier(
-            webhookId: 'WH_ID_1',
+            webhookId: '8PT597110X687430LKGECATA',
             accessTokenProvider: new FixedTokenProvider(),
             transport: $this->successTransport(),
             requestBuilder: new JsonRequestBuilder(requestFactory: $factory, streamFactory: $factory),
@@ -312,8 +312,15 @@ final class PayPalWebhookTest
     public static function invalidWebhookIdProvider(): iterable
     {
         yield 'empty' => [''];
-        yield 'oversized' => [str_repeat('w', 256)];
-        yield 'leading newline' => ["\nWH_ID_1"];
+        yield 'oversized' => [str_repeat('w', 51)];
+        // verify-webhook-signature takes `webhook_id` as `^[a-zA-Z0-9]+$`, at
+        // most 50 characters (notifications_webhooks_v1.json); PayPal refuses
+        // anything else on every delivery. `WH-…` is an event id, not the id
+        // of the webhook.
+        yield 'event id instead of webhook id' => ['WH-2WR32451HC0233532-67976317FL4543714'];
+        yield 'underscore' => ['WH_ID_1'];
+        yield 'trailing newline' => ["8PT597110X687430LKGECATA\n"];
+        yield 'leading newline' => ["\n8PT597110X687430LKGECATA"];
         yield 'invalid characters' => ['invalid id!'];
     }
 
@@ -690,7 +697,7 @@ final class PayPalWebhookTest
         $transport = Understudy::for(TransportInterface::class);
         when(fn() => $transport->send(Arg::any()))->returns(new Response(status: 401, body: '{"name":"AUTHENTICATION_FAILURE","message":"Authentication failed","debug_id":"d1"}'));
         $factory = new Psr17Factory();
-        $verifier = new PayPalApiWebhookVerifier(webhookId: 'WH_ID_1', accessTokenProvider: $tokens, transport: $transport, requestBuilder: new JsonRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder());
+        $verifier = new PayPalApiWebhookVerifier(webhookId: '8PT597110X687430LKGECATA', accessTokenProvider: $tokens, transport: $transport, requestBuilder: new JsonRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder());
 
         try {
             $verifier->verify(input: $this->input());

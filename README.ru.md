@@ -122,7 +122,7 @@ use Rasuvaeff\Payments\QueuedWebhookEventAcceptance;
 use Rasuvaeff\PaymentsPayPal\PayPalWebhookProcessorFactory;
 
 $processor = PayPalWebhookProcessorFactory::create(
-    webhookId: 'WH_...',
+    webhookId: '8PT597110X687430LKGECATA', // id вебхука из Developer Dashboard
     accessTokenProvider: $cache,        // или любой токен-провайдер
     client: $psr18Client,
     requestFactory: $psr17Factory,
@@ -131,6 +131,11 @@ $processor = PayPalWebhookProcessorFactory::create(
     eventAcceptance: new QueuedWebhookEventAcceptance(queue: $queue),
 );
 ```
+
+Webhook id — это id подписки на вебхуки (буквы и цифры, не больше 50, как
+требует endpoint верификации), а не `WH-…` id события; всё остальное
+конструктор отвергает с `InvalidArgumentException`, а не даёт каждой доставке
+провалить верификацию.
 
 Подпишите вебхук на `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.PENDING`,
 `PAYMENT.CAPTURE.DECLINED` (`DENIED` — имя из Payments v1, тоже распознаётся),

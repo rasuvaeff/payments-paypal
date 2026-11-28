@@ -46,7 +46,7 @@ final class PayPalWebhookProcessorFactoryTest
         $eventStore = new InMemoryEventStore();
         $queue = new RecordingQueue();
         $processor = PayPalWebhookProcessorFactory::create(
-            webhookId: 'WH_ID_1',
+            webhookId: '8PT597110X687430LKGECATA',
             accessTokenProvider: new FixedTokenProvider(),
             client: $client,
             requestFactory: $factory,
@@ -79,7 +79,7 @@ final class PayPalWebhookProcessorFactoryTest
             when(fn() => $client->sendRequest(Arg::any()))->returns(new Response(status: 200, body: '{"verification_status":"SUCCESS"}'));
             $factory = new Psr17Factory();
             $processor = PayPalWebhookProcessorFactory::create(
-                webhookId: 'WH_ID_1',
+                webhookId: '8PT597110X687430LKGECATA',
                 accessTokenProvider: new FixedTokenProvider(),
                 client: $client,
                 requestFactory: $factory,
@@ -103,7 +103,7 @@ final class PayPalWebhookProcessorFactoryTest
         $client = Understudy::for(ClientInterface::class);
         when(fn() => $client->sendRequest(Arg::any()))->returns(new Response(status: 200, body: '{"verification_status":"SUCCESS"}'));
         $processor = PayPalWebhookProcessorFactory::create(
-            webhookId: 'WH_ID_1',
+            webhookId: '8PT597110X687430LKGECATA',
             accessTokenProvider: new FixedTokenProvider(),
             client: $client,
             requestFactory: $factory,
