@@ -7,6 +7,7 @@ namespace Rasuvaeff\PaymentsPayPal\Tests;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7\Response;
 use Psr\Http\Message\RequestInterface;
+use Rasuvaeff\Payments\AuthContext;
 use Rasuvaeff\Payments\InvalidWebhook;
 use Rasuvaeff\Payments\JsonRequestBuilder;
 use Rasuvaeff\Payments\MalformedResponseException;
@@ -15,12 +16,14 @@ use Rasuvaeff\Payments\PaymentState;
 use Rasuvaeff\Payments\ProviderEventType;
 use Rasuvaeff\Payments\RefundState;
 use Rasuvaeff\Payments\TransportInterface;
+use Rasuvaeff\Payments\UnauthorizedException;
 use Rasuvaeff\Payments\ValidWebhook;
 use Rasuvaeff\Payments\WebhookInput;
 use Rasuvaeff\PaymentsPayPal\Internal\PayPalMoney;
 use Rasuvaeff\PaymentsPayPal\Internal\PayPalPayload;
 use Rasuvaeff\PaymentsPayPal\Internal\PayPalResponseMapper;
 use Rasuvaeff\PaymentsPayPal\PayPalApiWebhookVerifier;
+use Rasuvaeff\PaymentsPayPal\PayPalInvalidatableAccessTokenProviderInterface;
 use Rasuvaeff\PaymentsPayPal\PayPalResponseDecoder;
 use Rasuvaeff\PaymentsPayPal\PayPalWebhookEventRecognizer;
 use Rasuvaeff\PaymentsPayPal\PayPalWebhookEventTypeExtractor;
@@ -678,6 +681,25 @@ final class PayPalWebhookTest
         yield 'zero' => [0, true, 'PayPal webhook transmission window must be between 1 and 259200 seconds'];
         yield 'over three days' => [259_201, true, 'PayPal webhook transmission window must be between 1 and 259200 seconds'];
         yield 'window without clock' => [300, false, 'PayPal webhook transmission window needs a clock'];
+    }
+
+    public function dropsTheCachedTokenWhenVerificationIsUnauthorized(): void
+    {
+        $tokens = Understudy::for(PayPalInvalidatableAccessTokenProviderInterface::class);
+        when(fn() => $tokens->authentication())->returns(AuthContext::bearer(token: 'stale-token'));
+        $transport = Understudy::for(TransportInterface::class);
+        when(fn() => $transport->send(Arg::any()))->returns(new Response(status: 401, body: '{"name":"AUTHENTICATION_FAILURE","message":"Authentication failed","debug_id":"d1"}'));
+        $factory = new Psr17Factory();
+        $verifier = new PayPalApiWebhookVerifier(webhookId: 'WH_ID_1', accessTokenProvider: $tokens, transport: $transport, requestBuilder: new JsonRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder());
+
+        try {
+            $verifier->verify(input: $this->input());
+            Assert::fail('Expected the 401 to be raised');
+        } catch (UnauthorizedException) {
+        }
+
+        verify(fn() => $tokens->invalidate(), times: 1);
+        verify(fn() => $transport->send(Arg::any()), times: 1);
     }
 
     private function inputAt(?string $transmissionTime): WebhookInput

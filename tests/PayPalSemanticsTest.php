@@ -7,6 +7,7 @@ namespace Rasuvaeff\PaymentsPayPal\Tests;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7\Response;
 use Psr\Http\Message\RequestInterface;
+use Rasuvaeff\Payments\AuthContext;
 use Rasuvaeff\Payments\CaptureMethod;
 use Rasuvaeff\Payments\CapturePaymentRequest;
 use Rasuvaeff\Payments\CreatePaymentRequest;
@@ -15,6 +16,7 @@ use Rasuvaeff\Payments\JsonRequestBuilder;
 use Rasuvaeff\Payments\MalformedResponseException;
 use Rasuvaeff\Payments\Money;
 use Rasuvaeff\Payments\OperationId;
+use Rasuvaeff\Payments\PaymentException;
 use Rasuvaeff\Payments\PaymentMethodReference;
 use Rasuvaeff\Payments\PaymentReference;
 use Rasuvaeff\Payments\PaymentState;
@@ -24,6 +26,7 @@ use Rasuvaeff\PaymentsPayPal\Internal\PayPalMoney;
 use Rasuvaeff\PaymentsPayPal\Internal\PayPalPayload;
 use Rasuvaeff\PaymentsPayPal\Internal\PayPalResponseMapper;
 use Rasuvaeff\PaymentsPayPal\PayPalGateway;
+use Rasuvaeff\PaymentsPayPal\PayPalInvalidatableAccessTokenProviderInterface;
 use Rasuvaeff\PaymentsPayPal\PayPalResponseDecoder;
 use Rasuvaeff\PaymentsPayPal\PayPalWebhookEventRecognizer;
 use Rasuvaeff\Understudy\Arg;
@@ -264,6 +267,47 @@ final class PayPalSemanticsTest
         }
 
         verify(fn() => $transport->send(Arg::any()), times: 1);
+    }
+
+    /**
+     * A 401 means the token is no longer good (a rotated secret, a revoked
+     * token). The gateway drops a cached token so the next call exchanges a
+     * fresh one, and rethrows without retrying: a mutating call is never
+     * repeated behind the caller's back.
+     */
+    #[DataProvider('unauthorizedProvider')]
+    public function dropsTheCachedTokenOnAnUnauthorizedAnswer(int $status, int $invalidations): void
+    {
+        $tokens = Understudy::for(PayPalInvalidatableAccessTokenProviderInterface::class);
+        when(fn() => $tokens->authentication())->returns(AuthContext::bearer(token: 'stale-token'));
+        $transport = $this->transportReturning(new Response(status: $status, body: '{"name":"AUTHENTICATION_FAILURE","message":"Authentication failed","debug_id":"d1"}'));
+        $factory = new Psr17Factory();
+        $gateway = new PayPalGateway(
+            accessTokenProvider: $tokens,
+            transport: $transport,
+            requestBuilder: new JsonRequestBuilder(requestFactory: $factory, streamFactory: $factory),
+            responseDecoder: new PayPalResponseDecoder(),
+            clock: new FixedClock(),
+        );
+
+        try {
+            $gateway->createRefund(request: new CreateRefundRequest(
+                operationId: new OperationId(value: 'refund-1'),
+                payment: new PaymentReference(provider: $gateway->provider(), id: 'CAPTURE_1', kind: 'capture'),
+            ));
+            Assert::fail('Expected the provider error to be raised');
+        } catch (PaymentException) {
+        }
+
+        verify(fn() => $tokens->invalidate(), times: $invalidations);
+        verify(fn() => $transport->send(Arg::any()), times: 1);
+    }
+
+    /** @return iterable<string, array{int, int}> */
+    public static function unauthorizedProvider(): iterable
+    {
+        yield '401 drops the token' => [401, 1];
+        yield '500 keeps it' => [500, 0];
     }
 
     /**

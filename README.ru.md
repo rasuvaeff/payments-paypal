@@ -200,9 +200,12 @@ $processor = PayPalWebhookProcessorFactory::create(
 - Проверка вебхука — синхронный вызов PayPal на каждую доставку внутри запроса,
   ответа на который ждёт PayPal: дайте этому клиенту короткий таймаут, чтобы
   медленный PayPal не превратился в медленные подтверждения и лавину повторов.
-- Закэшированный access-токен не сбрасывается на `401`: после ротации секрета
-  или отзыва токена очистите запись кэша (ключ `PayPalPsr16TokenProvider`) или
-  дождитесь TTL.
+- На `401` gateway и верификатор вебхуков сбрасывают закэшированный
+  access-токен (`PayPalCachedTokenProvider` и `PayPalPsr16TokenProvider`
+  реализуют `PayPalInvalidatableAccessTokenProviderInterface::invalidate()`) и
+  пробрасывают `UnauthorizedException` без ретрая; следующий вызов после
+  ротации секрета или отзыва токена получит свежий токен. Повторяйте операцию
+  сами, с тем же ключом идемпотентности.
 
 ### Одна purchase unit, один capture
 

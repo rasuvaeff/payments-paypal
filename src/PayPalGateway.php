@@ -29,6 +29,7 @@ use Rasuvaeff\Payments\RetrievePaymentRequest;
 use Rasuvaeff\Payments\RetrieveRefundRequest;
 use Rasuvaeff\Payments\SandboxCapability;
 use Rasuvaeff\Payments\TransportInterface;
+use Rasuvaeff\Payments\UnauthorizedException;
 use Rasuvaeff\Payments\WebhookCapability;
 use Rasuvaeff\PaymentsPayPal\Internal\PayPalMoney;
 use Rasuvaeff\PaymentsPayPal\Internal\PayPalProvider;
@@ -218,7 +219,17 @@ final readonly class PayPalGateway implements PaymentGatewayInterface, CaptureGa
         $response = $this->transport->send(request: $request);
         $info = $this->mapper->requestInfo(response: $response, receivedAt: $this->clock->now());
 
-        return [$this->responseDecoder->decode(response: $response), $info];
+        try {
+            return [$this->responseDecoder->decode(response: $response), $info];
+        } catch (UnauthorizedException $exception) {
+            // Drop a cached token so the next call exchanges a fresh one; never
+            // retry here — the caller decides whether to repeat the operation.
+            if ($this->accessTokenProvider instanceof PayPalInvalidatableAccessTokenProviderInterface) {
+                $this->accessTokenProvider->invalidate();
+            }
+
+            throw $exception;
+        }
     }
 
     private function assertPayment(PaymentReference $reference, string $kind): void

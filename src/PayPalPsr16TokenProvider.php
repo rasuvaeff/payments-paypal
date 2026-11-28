@@ -33,7 +33,7 @@ use Rasuvaeff\Payments\AuthContext;
  *
  * @api
  */
-final readonly class PayPalPsr16TokenProvider implements PayPalAccessTokenProviderInterface
+final readonly class PayPalPsr16TokenProvider implements PayPalInvalidatableAccessTokenProviderInterface
 {
     public const string DEFAULT_CACHE_KEY = 'rasuvaeff.payments.paypal.access-token';
 
@@ -75,6 +75,12 @@ final readonly class PayPalPsr16TokenProvider implements PayPalAccessTokenProvid
         }
 
         return $token->authentication();
+    }
+
+    #[\Override]
+    public function invalidate(): void
+    {
+        $this->cache->delete($this->cacheKey);
     }
 
     /**

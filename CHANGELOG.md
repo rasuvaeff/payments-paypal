@@ -25,7 +25,9 @@ contract suite comes from `rasuvaeff/payments-testing` `^0.2` (dev).
   `PayPalAccessToken::$expiresAt`), `PayPalCachedTokenProvider` (in-process,
   refreshes a configurable safety margin before expiry) and
   `PayPalPsr16TokenProvider` (shares one token through a PSR-16 cache under
-  php-fpm; `psr/simple-cache` is a `suggest`).
+  php-fpm; `psr/simple-cache` is a `suggest`). Both caches implement
+  `PayPalInvalidatableAccessTokenProviderInterface`: on a 401 the gateway and
+  the webhook verifier drop the cached token and rethrow without retrying.
 - Network-verified webhooks: `PayPalApiWebhookVerifier`,
   `PayPalWebhookValidator`, event type extractor, recognizer and payload
   mapper for `CHECKOUT.ORDER.APPROVED`, `CHECKOUT.ORDER.COMPLETED`,

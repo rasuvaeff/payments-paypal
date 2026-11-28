@@ -202,9 +202,12 @@ takes without decimals ([PayPal currency codes](https://developer.paypal.com/ref
 - Webhook verification is a synchronous call to PayPal on every delivery,
   inside the request PayPal is waiting on: give that client a short timeout so
   a slow PayPal does not turn into slow acknowledgements and redelivery storms.
-- A cached access token is not dropped on `401`: after a secret rotation or a
-  revoked token, clear the cache entry (`PayPalPsr16TokenProvider`'s key) or
-  wait for its TTL.
+- On a `401` the gateway and the webhook verifier drop a cached access token
+  (`PayPalCachedTokenProvider` and `PayPalPsr16TokenProvider` implement
+  `PayPalInvalidatableAccessTokenProviderInterface::invalidate()`) and rethrow
+  `UnauthorizedException` without retrying; the next call exchanges a fresh
+  token after a secret rotation or a revoked token. Retry the operation
+  yourself, with the same idempotency key.
 
 ### Single purchase unit, single capture
 

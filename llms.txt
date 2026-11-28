@@ -68,6 +68,9 @@ Token providers:
   expiry; margin 0 disables it. Not thread-safe by design. The cache is
   in-process: under php-fpm it lasts one request, so it saves the second call
   within a request, not the OAuth round trip per token lifetime.
+- Both caches implement `PayPalInvalidatableAccessTokenProviderInterface`
+  (`invalidate()`); the gateway and webhook verifier call it on a 401 and
+  rethrow `UnauthorizedException` without retrying.
 - `PayPalPsr16TokenProvider(provider, cache, clock, cacheKey, safetyMarginSeconds = 60)`
   requires the optional `psr/simple-cache` (`suggest`, not `require` — install it
   only for this class; every other class works without it).

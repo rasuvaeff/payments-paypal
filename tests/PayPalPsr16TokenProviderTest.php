@@ -50,6 +50,26 @@ final class PayPalPsr16TokenProviderTest
     }
 
     /**
+     * Invalidation drops the shared entry, so every process exchanges a
+     * fresh token after a 401 instead of replaying the rejected one.
+     */
+    public function dropsTheSharedEntryOnInvalidation(): void
+    {
+        $cache = new ArrayCache();
+        $transport = $this->transportReturning(
+            new Response(status: 200, body: '{"access_token":"token-1","expires_in":3600}'),
+            new Response(status: 200, body: '{"access_token":"token-2","expires_in":3600}'),
+        );
+        $provider = $this->provider(cache: $cache, transport: $transport);
+
+        Assert::same($provider->authentication()->headers(), ['Authorization' => 'Bearer token-1']);
+        $provider->invalidate();
+        Assert::same($cache->values, []);
+        Assert::same($provider->authentication()->headers(), ['Authorization' => 'Bearer token-2']);
+        verify(fn() => $transport->send(Arg::any()), times: 2);
+    }
+
+    /**
      * The stored TTL already subtracts the margin, so an entry that is still
      * in the cache is a token PayPal will still accept even if the two clocks
      * disagree by up to that margin.

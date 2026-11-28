@@ -7,6 +7,7 @@ namespace Rasuvaeff\PaymentsPayPal;
 use Rasuvaeff\Payments\RawJsonRequestBuilderInterface;
 use Rasuvaeff\Payments\ResponseDecoderInterface;
 use Rasuvaeff\Payments\TransportInterface;
+use Rasuvaeff\Payments\UnauthorizedException;
 use Rasuvaeff\Payments\WebhookInput;
 
 /**
@@ -76,7 +77,16 @@ final readonly class PayPalApiWebhookVerifier implements PayPalWebhookVerifierIn
             body: $body,
             auth: $this->accessTokenProvider->authentication(),
         );
-        $payload = $this->responseDecoder->decode(response: $this->transport->send(request: $request));
+
+        try {
+            $payload = $this->responseDecoder->decode(response: $this->transport->send(request: $request));
+        } catch (UnauthorizedException $exception) {
+            if ($this->accessTokenProvider instanceof PayPalInvalidatableAccessTokenProviderInterface) {
+                $this->accessTokenProvider->invalidate();
+            }
+
+            throw $exception;
+        }
 
         return ($payload['verification_status'] ?? null) === 'SUCCESS';
     }

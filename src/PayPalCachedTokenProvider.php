@@ -28,7 +28,7 @@ use Rasuvaeff\Payments\AuthContext;
  *
  * @api
  */
-final class PayPalCachedTokenProvider implements PayPalAccessTokenProviderInterface
+final class PayPalCachedTokenProvider implements PayPalInvalidatableAccessTokenProviderInterface
 {
     private ?PayPalAccessToken $cached = null;
 
@@ -46,6 +46,12 @@ final class PayPalCachedTokenProvider implements PayPalAccessTokenProviderInterf
     public function authentication(): AuthContext
     {
         return $this->currentToken()->authentication();
+    }
+
+    #[\Override]
+    public function invalidate(): void
+    {
+        $this->cached = null;
     }
 
     private function currentToken(): PayPalAccessToken
