@@ -10,6 +10,7 @@ use Psr\Http\Message\RequestInterface;
 use Rasuvaeff\Payments\CaptureMethod;
 use Rasuvaeff\Payments\CapturePaymentRequest;
 use Rasuvaeff\Payments\CreatePaymentRequest;
+use Rasuvaeff\Payments\CreateRefundRequest;
 use Rasuvaeff\Payments\JsonRequestBuilder;
 use Rasuvaeff\Payments\MalformedResponseException;
 use Rasuvaeff\Payments\Money;
@@ -167,17 +168,18 @@ final class PayPalSemanticsTest
 
     /**
      * The default `Prefer: return=minimal` answer carries only id, status and
-     * links (https://github.com/paypal/paypal-rest-api-specifications/blob/main/openapi/checkout_orders_v2.json,
-     * parameter `Prefer`); the order mapper
-     * needs the purchase unit and `create_time`, and capture needs the
-     * captures. Without the header the order was created at PayPal and the
-     * caller got a MalformedResponseException instead of the approve link.
+     * links (paypal-rest-api-specifications, checkout_orders_v2.json and
+     * payments_payment_v2.json, parameter `Prefer`); the mappers need the
+     * purchase unit, `create_time`, the captures and the refund amount. Every
+     * mutating call — order create, order capture, capture refund — asks for
+     * the representation; reads and the OAuth/verify calls have no `Prefer`.
      */
-    public function asksForTheFullRepresentationOnCreateAndCapture(): void
+    public function asksForTheFullRepresentationOnEveryMutatingCall(): void
     {
         $transport = $this->transportReturning(
             new Response(status: 201, body: $this->completedOrder(captures: null, status: 'PAYER_ACTION_REQUIRED')),
             new Response(status: 201, body: $this->completedOrder(captures: '[{"id":"CAPTURE_1","status":"COMPLETED","amount":{"currency_code":"USD","value":"25.99"},"create_time":"2026-08-04T10:01:00Z"}]')),
+            new Response(status: 201, body: Fixture::read(name: 'refund-completed')),
             new Response(status: 200, body: $this->completedOrder(captures: null)),
         );
         $gateway = $this->gateway(transport: $transport);
@@ -187,18 +189,81 @@ final class PayPalSemanticsTest
             payment: new PaymentReference(provider: $gateway->provider(), id: 'ORDER_1', kind: 'order'),
             idempotencyKey: 'capture-key',
         ));
+        $gateway->createRefund(request: new CreateRefundRequest(
+            operationId: new OperationId(value: 'refund-1'),
+            payment: new PaymentReference(provider: $gateway->provider(), id: 'CAPTURE_1', kind: 'capture'),
+            idempotencyKey: 'refund-key',
+        ));
         $gateway->retrievePayment(request: new RetrievePaymentRequest(
             operationId: new OperationId(value: 'retrieve-1'),
             payment: new PaymentReference(provider: $gateway->provider(), id: 'ORDER_1', kind: 'order'),
         ));
 
         $sent = Arg::captor(RequestInterface::class);
-        verify(fn() => $transport->send($sent->capture()), times: 3);
-        [$create, $capture, $retrieve] = $sent->all();
+        verify(fn() => $transport->send($sent->capture()), times: 4);
+        [$create, $capture, $refund, $retrieve] = $sent->all();
         Assert::same($create->getHeaderLine('Prefer'), 'return=representation');
         Assert::same($capture->getHeaderLine('Prefer'), 'return=representation');
         Assert::same($capture->getHeaderLine('PayPal-Request-Id'), 'capture-key');
+        Assert::same($refund->getHeaderLine('Prefer'), 'return=representation');
+        Assert::same($refund->getHeaderLine('PayPal-Request-Id'), 'refund-key');
         Assert::false($retrieve->hasHeader('Prefer'));
+    }
+
+    /**
+     * Should PayPal still answer a refund minimally, the money has moved:
+     * throwing there would leave the caller without the refund id, and a
+     * retry with a new key would refund twice. The adapter reads the refund
+     * by its id instead and returns what the full representation would have.
+     */
+    public function readsTheRefundWhenPayPalAnswersMinimally(): void
+    {
+        $transport = $this->transportReturning(
+            new Response(status: 201, body: Fixture::read(name: 'refund-minimal')),
+            new Response(status: 200, body: Fixture::read(name: 'refund-completed')),
+        );
+        $gateway = $this->gateway(transport: $transport);
+        $request = new CreateRefundRequest(
+            operationId: new OperationId(value: 'refund-1'),
+            payment: new PaymentReference(provider: $gateway->provider(), id: 'CAPTURE_1', kind: 'capture'),
+            idempotencyKey: 'refund-key',
+        );
+        $attempt = $gateway->createRefund(request: $request);
+        $representation = $this->gateway(transport: $this->transportReturning(new Response(status: 201, body: Fixture::read(name: 'refund-completed'))))
+            ->createRefund(request: $request);
+
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 2);
+        [$post, $read] = $sent->all();
+        Assert::same($post->getMethod() . ' ' . $post->getUri(), 'POST https://api-m.paypal.com/v2/payments/captures/CAPTURE_1/refund');
+        Assert::same($read->getMethod() . ' ' . $read->getUri(), 'GET https://api-m.paypal.com/v2/payments/refunds/REFUND_1');
+        Assert::false($read->hasHeader('PayPal-Request-Id'));
+        Assert::false($read->hasHeader('Prefer'));
+        Assert::same($attempt->refund->id, 'REFUND_1');
+        Assert::same($attempt->state, $representation->state);
+        Assert::same($attempt->rawStatus, $representation->rawStatus);
+        Assert::same($attempt->payment->id, $representation->payment->id);
+        Assert::true($attempt->requestedAmount->equals($representation->requestedAmount));
+        Assert::true($attempt->actualAmount?->equals(new Money(minorUnits: 1000, currency: 'USD')) ?? false);
+        Assert::same($attempt->createdAt->format(\DATE_ATOM), $representation->createdAt->format(\DATE_ATOM));
+    }
+
+    public function refusesAMinimalRefundAnswerWithoutAUsableIdBeforeTheRead(): void
+    {
+        $transport = $this->transportReturning(new Response(status: 201, body: '{"id":"bad id","status":"COMPLETED","links":[]}'));
+        $gateway = $this->gateway(transport: $transport);
+
+        try {
+            $gateway->createRefund(request: new CreateRefundRequest(
+                operationId: new OperationId(value: 'refund-1'),
+                payment: new PaymentReference(provider: $gateway->provider(), id: 'CAPTURE_1', kind: 'capture'),
+            ));
+            Assert::fail('Expected the minimal answer to be refused');
+        } catch (MalformedResponseException $exception) {
+            Assert::same($exception->getMessage(), 'PayPal refund id has invalid format');
+        }
+
+        verify(fn() => $transport->send(Arg::any()), times: 1);
     }
 
     /**

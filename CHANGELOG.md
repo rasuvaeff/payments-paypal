@@ -42,8 +42,10 @@ contract suite comes from `rasuvaeff/payments-testing` `^0.2` (dev).
 - `Money` is ISO 4217 minor units (core contract). HUF and TWD are sent in
   whole units and an amount not divisible by 100 is refused before any
   request (https://developer.paypal.com/reference/currency-codes/).
-- Order create and capture send `Prefer: return=representation`; PayPal's
-  default `return=minimal` carries only the id, status and links.
+- Order create, order capture and capture refund send
+  `Prefer: return=representation`; PayPal's default `return=minimal` carries
+  only the id, status and links. A refund answered minimally anyway is read
+  once by id instead of failing after the money moved.
 - A `COMPLETED` order takes the state of its single capture: PayPal's
   `order_status` has no pending or declined value, so an eCheck in review or a
   declined capture inside a completed order is not reported as paid. Capture

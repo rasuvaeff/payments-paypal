@@ -163,7 +163,16 @@ final readonly class PayPalGateway implements PaymentGatewayInterface, CaptureGa
         if ($request->reason instanceof RefundReason) {
             $data['note_to_payer'] = $request->reason->value;
         }
-        [$payload, $info] = $this->send(method: 'POST', path: '/v2/payments/captures/' . $request->payment->id . '/refund', data: $data, idempotencyKey: $request->idempotencyKey);
+        [$payload, $info] = $this->send(method: 'POST', path: '/v2/payments/captures/' . $request->payment->id . '/refund', data: $data, idempotencyKey: $request->idempotencyKey, fullRepresentation: true);
+
+        // The money has moved by now. Should PayPal answer minimally anyway
+        // (its documented default), read the refund instead of failing on the
+        // missing amount: an exception here would leave the caller without
+        // the refund id, and a retry under a new key would refund twice.
+        $minimalId = $this->mapper->minimalRefundId(payload: $payload);
+        if ($minimalId !== null) {
+            [$payload, $info] = $this->send(method: 'GET', path: '/v2/payments/refunds/' . $minimalId);
+        }
 
         return $this->mapper->refundAttempt(payload: $payload, operationId: $request->operationId, requestInfo: $info, fallbackPayment: $request->payment, requestedAmount: $request->amount);
     }
@@ -179,11 +188,12 @@ final readonly class PayPalGateway implements PaymentGatewayInterface, CaptureGa
 
     /**
      * `$fullRepresentation` sends `Prefer: return=representation`. Without it
-     * PayPal answers order create and capture with `return=minimal` — id,
-     * status and links only (paypal-rest-api-specifications,
-     * checkout_orders_v2.json, parameter `Prefer`) — and the mappers, which
-     * need the purchase unit, `create_time` and the captures, would refuse an
-     * order PayPal has already created or captured.
+     * PayPal answers order create, order capture and capture refund with
+     * `return=minimal` — id, status and links only
+     * (paypal-rest-api-specifications, checkout_orders_v2.json and
+     * payments_payment_v2.json, parameter `Prefer`) — and the mappers, which
+     * need the purchase unit, `create_time`, the captures and the refund
+     * amount, would refuse an operation PayPal has already performed.
      *
      * @param array<string, mixed> $data
      * @return array{array<string, mixed>, ProviderRequestInfo}

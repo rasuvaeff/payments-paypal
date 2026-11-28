@@ -1,0 +1,1 @@
+{"id":"REFUND_1","status":"COMPLETED","links":[{"rel":"self","method":"GET","href":"https://api-m.paypal.com/v2/payments/refunds/REFUND_1"},{"rel":"up","method":"GET","href":"https://api-m.paypal.com/v2/payments/captures/CAPTURE_1"}]}

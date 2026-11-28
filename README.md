@@ -222,9 +222,13 @@ the capture: an eCheck still in review or a declined capture sits inside a
 A refunded capture is still a payment that succeeded; the refund is its own
 resource.
 
-Order create and capture send `Prefer: return=representation`. PayPal's default
+Order create, order capture and capture refund — every call that moves or
+reserves money — send `Prefer: return=representation`. PayPal's default
 (`return=minimal`) answers with the id, status and links only, without the
-purchase unit, `create_time` or captures the adapter maps.
+purchase unit, `create_time`, captures or refund amount the adapter maps.
+Should a refund still come back minimal, the adapter reads it once
+(`GET /v2/payments/refunds/{id}`, no `PayPal-Request-Id`) instead of failing
+after the money moved.
 
 ## Security
 

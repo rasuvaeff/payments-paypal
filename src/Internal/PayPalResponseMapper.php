@@ -178,6 +178,24 @@ final readonly class PayPalResponseMapper
     }
 
     /**
+     * The id of a refund PayPal answered with `return=minimal` (id, status
+     * and links, no amount or `create_time`), or null for a full
+     * representation. The id is checked here, so a follow-up read never
+     * goes to a path built from an unchecked value.
+     *
+     * @param array<string, mixed> $payload
+     * @return non-empty-string|null
+     */
+    public function minimalRefundId(array $payload): ?string
+    {
+        if (isset($payload['amount'], $payload['create_time'])) {
+            return null;
+        }
+
+        return $this->id(value: PayPalPayload::string(payload: $payload, key: 'id'), name: 'PayPal refund id');
+    }
+
+    /**
      * @param array<string, mixed> $payload
      */
     public function orderAttempt(array $payload, OperationId $operationId, ProviderRequestInfo $requestInfo): PaymentAttempt

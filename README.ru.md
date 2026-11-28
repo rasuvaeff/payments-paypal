@@ -219,9 +219,13 @@ capture, а `rawStatus` несёт статус этого capture:
 
 Возвращённый capture — всё равно успешный платёж; рефанд — отдельный ресурс.
 
-Создание и capture заказа отправляют `Prefer: return=representation`. Ответ
-PayPal по умолчанию (`return=minimal`) несёт только id, статус и ссылки — без
-purchase unit, `create_time` и captures, которые маппит адаптер.
+Создание заказа, capture заказа и refund capture — все вызовы, которые
+двигают или резервируют деньги, — отправляют `Prefer: return=representation`.
+Ответ PayPal по умолчанию (`return=minimal`) несёт только id, статус и ссылки —
+без purchase unit, `create_time`, captures и суммы рефанда, которые маппит
+адаптер. Если refund всё же вернулся минимальным, адаптер один раз читает его
+(`GET /v2/payments/refunds/{id}`, без `PayPal-Request-Id`), а не падает после
+того, как деньги ушли.
 
 ## Безопасность
 
