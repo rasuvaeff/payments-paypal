@@ -65,6 +65,13 @@ contract suite comes from `rasuvaeff/payments-testing` `^0.2` (dev).
 - A `PayPal-Request-Id` longer than 108 characters is refused before an
   Orders v2 request (order create, capture); a refund (Payments v2, up to
   10000) takes any core key.
+- A `409` with issue `PREVIOUS_REQUEST_IN_PROGRESS` (Payments v2: an earlier
+  call on the same resource, usually the same `PayPal-Request-Id`, is still
+  being processed) raises the core's `IdempotencyConflictException` with that
+  `providerCode`, the retry-later-with-the-same-key case, as Stripe's
+  `idempotency_key_in_use` in the core. Matched by the issue alone: an
+  Orders v2 `409` without it is a state conflict and stays a plain
+  `PaymentException`.
 - A refund's payment reference is taken from the response first and falls
   back to the request.
 - A value a core value object refuses is `MalformedResponseException`, so the

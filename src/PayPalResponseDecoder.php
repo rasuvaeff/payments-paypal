@@ -6,6 +6,7 @@ namespace Rasuvaeff\PaymentsPayPal;
 
 use Psr\Http\Message\ResponseInterface;
 use Rasuvaeff\Payments\ForbiddenException;
+use Rasuvaeff\Payments\IdempotencyConflictException;
 use Rasuvaeff\Payments\MalformedResponseException;
 use Rasuvaeff\Payments\NotFoundException;
 use Rasuvaeff\Payments\PaymentException;
@@ -43,6 +44,14 @@ final readonly class PayPalResponseDecoder implements ResponseDecoderInterface
         'REFUND_NOT_PERMITTED_DUE_TO_CHARGEBACK',
         'REFUND_TIME_LIMIT_EXCEEDED',
     ];
+    /**
+     * Payments v2 (payments_payment_v2.json, 409 on capture, void and refund):
+     * an earlier call on the same resource — the same `PayPal-Request-Id` —
+     * is still being processed. Retrying later with the same key returns its
+     * result; a new key would repeat the operation. Matched by the issue, not
+     * the status: an Orders v2 409 is a state conflict that no retry fixes.
+     */
+    private const string PREVIOUS_REQUEST_IN_PROGRESS = 'PREVIOUS_REQUEST_IN_PROGRESS';
     private const int HTTP_SUCCESS_MINIMUM = 200;
     private const int HTTP_SUCCESS_MAXIMUM = 299;
 
@@ -111,6 +120,7 @@ final readonly class PayPalResponseDecoder implements ResponseDecoderInterface
             $status >= 500 => ServerException::class,
             $issue !== null && in_array($issue, ['INSTRUMENT_DECLINED', 'PAYER_CANNOT_PAY', 'PAYMENT_DENIED', 'TRANSACTION_REFUSED'], strict: true) => ProviderDeclinedException::class,
             $code !== null && in_array($code, self::REFUND_ISSUES, strict: true) => RefundFailedException::class,
+            $code === self::PREVIOUS_REQUEST_IN_PROGRESS => IdempotencyConflictException::class,
             default => PaymentException::class,
         };
 

@@ -12,6 +12,12 @@ Install: `composer require rasuvaeff/payments-paypal`
 - `PayPal-Request-Id` (= `idempotencyKey`) is at most 108 characters on order
   create/capture (Orders v2); longer throws before any request. Refund
   (Payments v2, 10000) takes any core key (255). A create without a key sends the core's UUID.
+- `409` issue `PREVIOUS_REQUEST_IN_PROGRESS` (Payments v2 refund, authorization
+  capture/void: an earlier call on the resource, usually the same
+  `PayPal-Request-Id`, still running) → core `IdempotencyConflictException`,
+  `providerCode` `PREVIOUS_REQUEST_IN_PROGRESS`: retryable — wait, retry with the
+  SAME key (≤ 6 h); a new key repeats the refund. Matched by issue only: an
+  Orders v2 `409` without it is a state conflict → plain `PaymentException`.
 - `retrievePayment()` accepts `order` and `capture` references.
 - `CreateRefundRequest::$reason` becomes `note_to_payer`, shown to the buyer:
   never pass an internal reason.

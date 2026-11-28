@@ -209,6 +209,17 @@ takes without decimals ([PayPal currency codes](https://developer.paypal.com/ref
   when you set one; pass a stable key on every call you might retry.
 - The adapter sets no timeout and retries nothing. Configure a timeout on the
   PSR-18 client and retry only keyed calls.
+- A `409` with issue `PREVIOUS_REQUEST_IN_PROGRESS` (Payments v2: capture
+  refund, authorization capture and void) means an earlier call on the same
+  resource — usually the same `PayPal-Request-Id` — is still being processed.
+  The adapter raises the core's `IdempotencyConflictException` with
+  `providerCode` `PREVIOUS_REQUEST_IN_PROGRESS`: the one retryable
+  idempotency conflict, as `idempotency_key_in_use` is at Stripe. Wait and
+  retry with the **same** key, within PayPal's 6-hour window: the retry
+  returns the first call's result, while a new key would refund twice. Only
+  the issue decides; an Orders v2 `409` without it is a state conflict (the
+  order cannot be captured in its current state) and stays a plain
+  `PaymentException` that no retry fixes.
 - Webhook verification is a synchronous call to PayPal on every delivery,
   inside the request PayPal is waiting on: give that client a short timeout so
   a slow PayPal does not turn into slow acknowledgements and redelivery storms.

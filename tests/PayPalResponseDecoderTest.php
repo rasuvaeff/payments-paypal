@@ -6,6 +6,7 @@ namespace Rasuvaeff\PaymentsPayPal\Tests;
 
 use Nyholm\Psr7\Response;
 use Rasuvaeff\Payments\ForbiddenException;
+use Rasuvaeff\Payments\IdempotencyConflictException;
 use Rasuvaeff\Payments\MalformedResponseException;
 use Rasuvaeff\Payments\NotFoundException;
 use Rasuvaeff\Payments\PaymentException;
@@ -124,6 +125,57 @@ final class PayPalResponseDecoderTest
         }
 
         Assert::fail('Expected PayPal rate limit failure');
+    }
+
+    /**
+     * Payments v2 answers 409 with issue PREVIOUS_REQUEST_IN_PROGRESS while an
+     * earlier call on the same resource (the same PayPal-Request-Id) is still
+     * running — the body is the spec's own example
+     * (payments_payment_v2.json, authorizations_capture_409_conflict). It is
+     * the core's retry-later-with-the-same-key case, so it gets the core's
+     * class; the issue stays the provider code a retry policy keys on.
+     */
+    public function mapsPreviousRequestInProgressToIdempotencyConflict(): void
+    {
+        $response = new Response(
+            status: 409,
+            body: '{"name":"RESOURCE_CONFLICT","debug_id":"b1d1f06c7246c","message":"The server has detected a conflict while processing this request.","details":[{"issue":"PREVIOUS_REQUEST_IN_PROGRESS","description":"A previous request on this resource is currently in progress. Please wait for some time and try again. It is best to space out the initial and the subsequent request(s) to avoid receiving this error."}]}',
+        );
+
+        try {
+            (new PayPalResponseDecoder())->decode(response: $response);
+        } catch (PaymentException $exception) {
+            Assert::same($exception::class, IdempotencyConflictException::class);
+            Assert::same($exception->getMessage(), 'The server has detected a conflict while processing this request.');
+            Assert::same($exception->providerCode, 'PREVIOUS_REQUEST_IN_PROGRESS');
+            Assert::same($exception->providerType, 'RESOURCE_CONFLICT');
+            Assert::same($exception->details, ['debug_id' => 'b1d1f06c7246c', 'issue' => 'PREVIOUS_REQUEST_IN_PROGRESS']);
+
+            return;
+        }
+
+        Assert::fail('Expected PayPal idempotency conflict');
+    }
+
+    /**
+     * Orders v2 answers 409 for any order whose state forbids the operation:
+     * not an idempotency case, and retrying it with the same key changes
+     * nothing. Only the issue decides, never the bare status.
+     */
+    public function keepsAStateConflictWithoutTheIssueAGenericFailure(): void
+    {
+        try {
+            (new PayPalResponseDecoder())->decode(response: new Response(
+                status: 409,
+                body: '{"name":"RESOURCE_CONFLICT","message":"conflict","details":[{"issue":"ORDER_ALREADY_CAPTURED"}]}',
+            ));
+        } catch (PaymentException $exception) {
+            Assert::same($exception::class, PaymentException::class);
+
+            return;
+        }
+
+        Assert::fail('Expected PayPal failure');
     }
 
     public function mapsPayPalDetailToTypedDeclineWithoutLosingMessage(): void
@@ -262,7 +314,8 @@ final class PayPalResponseDecoderTest
     /**
      * Error mapping is a total function of status and issue: the exact
      * exception class (not a parent) follows the documented table — status
-     * rows first, then decline issues, then refund issues, else the base
+     * rows first, then decline issues, then refund issues, then the
+     * in-progress idempotency issue, else the base
      * class — for any status 400–599 and any issue code.
      */
     #[Property(runs: 300)]
@@ -276,11 +329,13 @@ final class PayPalResponseDecoderTest
             $status >= 500 => ServerException::class,
             in_array($issue, ['INSTRUMENT_DECLINED', 'PAYER_CANNOT_PAY', 'PAYMENT_DENIED', 'TRANSACTION_REFUSED'], strict: true) => ProviderDeclinedException::class,
             in_array($issue, ['CAPTURE_FULLY_REFUNDED', 'REFUND_AMOUNT_EXCEEDED', 'REFUND_NOT_ALLOWED', 'REFUND_TIME_LIMIT_EXCEEDED'], strict: true) => RefundFailedException::class,
+            $issue === 'PREVIOUS_REQUEST_IN_PROGRESS' => IdempotencyConflictException::class,
             default => PaymentException::class,
         };
         Classify::cover($status >= 500, 'server', 10.0);
         Classify::cover($expected === ProviderDeclinedException::class, 'declined', 5.0);
         Classify::cover($expected === RefundFailedException::class, 'refund', 5.0);
+        Classify::cover($expected === IdempotencyConflictException::class, 'in progress', 5.0);
         Classify::cover($expected === PaymentException::class, 'generic', 5.0);
 
         try {
@@ -304,6 +359,7 @@ final class PayPalResponseDecoderTest
                 [2, Gen::elements(['INSTRUMENT_DECLINED', 'PAYER_CANNOT_PAY', 'PAYMENT_DENIED', 'TRANSACTION_REFUSED'])],
                 [2, Gen::elements(['CAPTURE_FULLY_REFUNDED', 'REFUND_AMOUNT_EXCEEDED', 'REFUND_NOT_ALLOWED', 'REFUND_TIME_LIMIT_EXCEEDED'])],
                 [1, Gen::elements(['REFUND_NOT_COMPLETED', 'INVALID_REQUEST', 'ORDER_ALREADY_CAPTURED'])],
+                [2, Gen::elements(['PREVIOUS_REQUEST_IN_PROGRESS'])],
                 [1, Gen::stringFrom('ABCDEFGHIJKLMNOPQRSTUVWXYZ_', 1, 30)],
             ]),
         ];
