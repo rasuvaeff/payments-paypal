@@ -138,15 +138,16 @@ final class PayPalMoneyTest
         Assert::same(PayPalPayload::objectList(payload: ['links' => [$object]], key: 'links'), [['value' => '1.00']]);
 
         foreach ([
-            static fn(): mixed => PayPalPayload::string(payload: ['id' => ''], key: 'id'),
-            static fn(): mixed => PayPalPayload::object(payload: ['amount' => []], key: 'amount'),
-            static fn(): mixed => PayPalPayload::objectList(payload: ['links' => ['a' => $object]], key: 'links'),
-            static fn(): mixed => PayPalPayload::objectList(payload: ['links' => ['x']], key: 'links'),
-        ] as $call) {
+            'PayPal response field "id" must be a non-empty string' => static fn(): mixed => PayPalPayload::string(payload: ['id' => ''], key: 'id'),
+            'PayPal response field "amount" must be an object' => static fn(): mixed => PayPalPayload::object(payload: ['amount' => []], key: 'amount'),
+            'PayPal response field "links" must be a list' => static fn(): mixed => PayPalPayload::objectList(payload: ['links' => ['a' => $object]], key: 'links'),
+            'PayPal response field "links" must contain objects' => static fn(): mixed => PayPalPayload::objectList(payload: ['links' => ['x']], key: 'links'),
+        ] as $message => $call) {
             try {
                 $call();
                 Assert::fail('Expected a malformed shape to be refused');
-            } catch (MalformedResponseException) {
+            } catch (MalformedResponseException $exception) {
+                Assert::same($exception->getMessage(), $message);
             }
         }
     }

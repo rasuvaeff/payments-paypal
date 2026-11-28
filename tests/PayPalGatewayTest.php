@@ -25,6 +25,9 @@ use Rasuvaeff\Payments\RetrievePaymentRequest;
 use Rasuvaeff\Payments\RetrieveRefundRequest;
 use Rasuvaeff\Payments\SandboxCapability;
 use Rasuvaeff\Payments\TransportInterface;
+use Rasuvaeff\PaymentsPayPal\Internal\PayPalMoney;
+use Rasuvaeff\PaymentsPayPal\Internal\PayPalPayload;
+use Rasuvaeff\PaymentsPayPal\Internal\PayPalResponseMapper;
 use Rasuvaeff\PaymentsPayPal\PayPalGateway;
 use Rasuvaeff\PaymentsPayPal\PayPalGatewayConfig;
 use Rasuvaeff\PaymentsPayPal\PayPalResponseDecoder;
@@ -47,6 +50,9 @@ use function Rasuvaeff\Understudy\when;
 
 #[Test]
 #[Covers(PayPalGateway::class)]
+#[Covers(PayPalPayload::class)]
+#[Covers(PayPalMoney::class)]
+#[Covers(PayPalResponseMapper::class)]
 final class PayPalGatewayTest
 {
     public function createsAndRetrievesOrdersThroughTheContract(): void

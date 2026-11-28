@@ -17,6 +17,9 @@ use Rasuvaeff\Payments\WebhookEventAcceptanceInterface;
 use Rasuvaeff\Payments\WebhookEventQueueInterface;
 use Rasuvaeff\Payments\WebhookEventStoreInterface;
 use Rasuvaeff\Payments\WebhookInput;
+use Rasuvaeff\PaymentsPayPal\Internal\PayPalMoney;
+use Rasuvaeff\PaymentsPayPal\Internal\PayPalPayload;
+use Rasuvaeff\PaymentsPayPal\Internal\PayPalResponseMapper;
 use Rasuvaeff\PaymentsPayPal\PayPalWebhookProcessorFactory;
 use Rasuvaeff\Understudy\Arg;
 use Rasuvaeff\Understudy\Understudy;
@@ -29,6 +32,9 @@ use function Rasuvaeff\Understudy\when;
 
 #[Test]
 #[Covers(PayPalWebhookProcessorFactory::class)]
+#[Covers(PayPalPayload::class)]
+#[Covers(PayPalMoney::class)]
+#[Covers(PayPalResponseMapper::class)]
 final class PayPalWebhookProcessorFactoryTest
 {
     public function assemblesAWorkingWebhookPipeline(): void

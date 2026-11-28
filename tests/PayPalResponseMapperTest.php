@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\PaymentsPayPal\Tests;
 
+use Nyholm\Psr7\Response;
 use Rasuvaeff\Payments\MalformedResponseException;
 use Rasuvaeff\Payments\Money;
 use Rasuvaeff\Payments\OperationId;
@@ -15,6 +16,7 @@ use Rasuvaeff\PropertyTesting\Classify;
 use Rasuvaeff\PropertyTesting\Property;
 use Testo\Assert;
 use Testo\Codecov\Covers;
+use Testo\Data\DataProvider;
 use Testo\Expect;
 use Testo\Test;
 
@@ -146,6 +148,81 @@ final class PayPalResponseMapperTest
 
         Assert::same($attempt->state, PaymentState::RequiresAction);
         Assert::same($attempt->nextAction?->type(), 'redirect_to_url');
+    }
+
+    #[DataProvider('requestInfoProvider')]
+    public function readsTheDebugIdAndRetryAfter(array $headers, ?string $requestId, ?int $retryAfter): void
+    {
+        $info = (new PayPalResponseMapper())->requestInfo(
+            response: new Response(status: 200, headers: $headers),
+            receivedAt: new \DateTimeImmutable('2026-08-04T10:05:00Z'),
+        );
+
+        Assert::same($info->requestId, $requestId);
+        Assert::same($info->retryAfterSeconds, $retryAfter);
+    }
+
+    /** @return iterable<string, array{array<string, string>, ?string, ?int}> */
+    public static function requestInfoProvider(): iterable
+    {
+        yield 'both' => [['PayPal-Debug-Id' => ' debug-1 ', 'Retry-After' => ' 5 '], 'debug-1', 5];
+        yield 'zero retry' => [['Retry-After' => '0'], null, 0];
+        yield 'blank debug id' => [['PayPal-Debug-Id' => '  '], null, null];
+        yield 'date retry' => [['Retry-After' => 'Wed, 21 Oct 2026 07:28:00 GMT'], null, null];
+        yield 'negative retry' => [['Retry-After' => '-1'], null, null];
+    }
+
+    #[DataProvider('timesProvider')]
+    public function takesUpdateTimeNeverBeforeCreateTime(array $extra, string $updated): void
+    {
+        $attempt = (new PayPalResponseMapper())->captureAttempt(
+            payload: $extra + $this->capture(status: 'COMPLETED'),
+            operationId: new OperationId(value: 'op_times'),
+            requestInfo: $this->requestInfo(),
+        );
+
+        Assert::same($attempt->createdAt->format(\DATE_ATOM), '2026-08-04T10:01:00+00:00');
+        Assert::same($attempt->updatedAt->format(\DATE_ATOM), $updated);
+    }
+
+    /** @return iterable<string, array{array<string, mixed>, string}> */
+    public static function timesProvider(): iterable
+    {
+        yield 'absent: received time' => [[], '2026-08-04T10:05:00+00:00'];
+        yield 'empty: received time' => [['update_time' => ''], '2026-08-04T10:05:00+00:00'];
+        yield 'later update' => [['update_time' => '2026-08-04T10:02:00Z'], '2026-08-04T10:02:00+00:00'];
+        yield 'update before create' => [['update_time' => '2026-08-04T09:00:00Z'], '2026-08-04T10:01:00+00:00'];
+    }
+
+    public function refusesAnUnreadableTimestamp(): void
+    {
+        Expect::exception(MalformedResponseException::class)->withMessage('PayPal timestamp has invalid format');
+        (new PayPalResponseMapper())->captureAttempt(
+            payload: ['create_time' => 'yesterday-ish'] + $this->capture(status: 'COMPLETED'),
+            operationId: new OperationId(value: 'op_times'),
+            requestInfo: $this->requestInfo(),
+        );
+    }
+
+    public function keepsTheDeclineReason(): void
+    {
+        $attempt = (new PayPalResponseMapper())->captureAttempt(
+            payload: ['status_details' => (object) ['reason' => 'BUYER_COMPLAINT']] + $this->capture(status: 'DECLINED'),
+            operationId: new OperationId(value: 'op_reason'),
+            requestInfo: $this->requestInfo(),
+        );
+
+        Assert::same($attempt->failure?->code, 'declined');
+        Assert::same($attempt->failure?->message, 'PayPal operation declined');
+        Assert::same($attempt->failure?->details, ['reason' => 'BUYER_COMPLAINT']);
+
+        $empty = (new PayPalResponseMapper())->captureAttempt(
+            payload: ['status_details' => (object) ['reason' => '']] + $this->capture(status: 'FAILED'),
+            operationId: new OperationId(value: 'op_reason'),
+            requestInfo: $this->requestInfo(),
+        );
+
+        Assert::same($empty->failure?->details, []);
     }
 
     /** @return array<string, mixed> */

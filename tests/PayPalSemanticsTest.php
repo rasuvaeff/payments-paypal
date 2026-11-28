@@ -19,6 +19,9 @@ use Rasuvaeff\Payments\PaymentReference;
 use Rasuvaeff\Payments\PaymentState;
 use Rasuvaeff\Payments\RetrievePaymentRequest;
 use Rasuvaeff\Payments\TransportInterface;
+use Rasuvaeff\PaymentsPayPal\Internal\PayPalMoney;
+use Rasuvaeff\PaymentsPayPal\Internal\PayPalPayload;
+use Rasuvaeff\PaymentsPayPal\Internal\PayPalResponseMapper;
 use Rasuvaeff\PaymentsPayPal\PayPalGateway;
 use Rasuvaeff\PaymentsPayPal\PayPalResponseDecoder;
 use Rasuvaeff\PaymentsPayPal\PayPalWebhookEventRecognizer;
@@ -35,6 +38,9 @@ use function Rasuvaeff\Understudy\when;
 
 #[Test]
 #[Covers(PayPalGateway::class)]
+#[Covers(PayPalPayload::class)]
+#[Covers(PayPalMoney::class)]
+#[Covers(PayPalResponseMapper::class)]
 #[Covers(PayPalWebhookEventRecognizer::class)]
 final class PayPalSemanticsTest
 {

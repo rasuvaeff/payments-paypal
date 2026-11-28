@@ -17,6 +17,9 @@ use Rasuvaeff\Payments\RefundState;
 use Rasuvaeff\Payments\TransportInterface;
 use Rasuvaeff\Payments\ValidWebhook;
 use Rasuvaeff\Payments\WebhookInput;
+use Rasuvaeff\PaymentsPayPal\Internal\PayPalMoney;
+use Rasuvaeff\PaymentsPayPal\Internal\PayPalPayload;
+use Rasuvaeff\PaymentsPayPal\Internal\PayPalResponseMapper;
 use Rasuvaeff\PaymentsPayPal\PayPalApiWebhookVerifier;
 use Rasuvaeff\PaymentsPayPal\PayPalResponseDecoder;
 use Rasuvaeff\PaymentsPayPal\PayPalWebhookEventRecognizer;
@@ -37,6 +40,9 @@ use function Rasuvaeff\Understudy\when;
 
 #[Test]
 #[Covers(PayPalApiWebhookVerifier::class)]
+#[Covers(PayPalPayload::class)]
+#[Covers(PayPalMoney::class)]
+#[Covers(PayPalResponseMapper::class)]
 #[Covers(PayPalWebhookValidator::class)]
 #[Covers(PayPalWebhookEventTypeExtractor::class)]
 #[Covers(PayPalWebhookEventRecognizer::class)]
