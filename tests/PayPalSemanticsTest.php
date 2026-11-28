@@ -95,8 +95,8 @@ final class PayPalSemanticsTest
      * An order is `COMPLETED` once it is captured, whatever became of the
      * capture: PayPal's `order_status` has no pending or declined value, they
      * live in `purchase_units[].payments.captures[].status`
-     * (paypal-rest-api-specifications, checkout_orders_v2.json, schemas
-     * `order_status` and `capture_status`). Mapping the order status alone
+     * (https://github.com/paypal/paypal-rest-api-specifications/blob/main/openapi/checkout_orders_v2.json,
+     * schemas `order_status` and `capture_status`). Mapping the order status alone
      * reported an eCheck still in review, or a declined capture, as paid.
      */
     #[DataProvider('captureOutcomeProvider')]
@@ -161,7 +161,8 @@ final class PayPalSemanticsTest
 
     /**
      * The default `Prefer: return=minimal` answer carries only id, status and
-     * links (checkout_orders_v2.json, parameter `Prefer`); the order mapper
+     * links (https://github.com/paypal/paypal-rest-api-specifications/blob/main/openapi/checkout_orders_v2.json,
+     * parameter `Prefer`); the order mapper
      * needs the purchase unit and `create_time`, and capture needs the
      * captures. Without the header the order was created at PayPal and the
      * caller got a MalformedResponseException instead of the approve link.

@@ -1,4 +1,4 @@
-{
+    {
     "name": "rasuvaeff/payments-paypal",
     "description": "PayPal Orders, captures, refunds and webhooks adapter for rasuvaeff/payments",
     "license": "BSD-3-Clause",
