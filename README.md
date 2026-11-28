@@ -13,7 +13,7 @@ Provider-neutral PayPal Orders, captures, refunds, OAuth and network-verified we
 
 ## Requirements
 
-PHP 8.3-8.5, `rasuvaeff/payments` and a PSR-18-backed transport configuration.
+PHP 8.3-8.6, `rasuvaeff/payments` `^0.3` and a PSR-18-backed transport configuration.
 
 `psr/simple-cache` is optional: install it only to use
 `PayPalPsr16TokenProvider` (see *Access tokens*). Nothing else in the package
@@ -131,6 +131,64 @@ $processor = PayPalWebhookProcessorFactory::create(
     eventAcceptance: new QueuedWebhookEventAcceptance(queue: $queue),
 );
 ```
+
+Subscribe the webhook to `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.PENDING`,
+`PAYMENT.CAPTURE.DECLINED` (`DENIED` is the Payments v1 name and is still
+recognized), `PAYMENT.CAPTURE.REFUNDED`, `PAYMENT.CAPTURE.REVERSED` and
+`CHECKOUT.ORDER.APPROVED`
+([event names](https://developer.paypal.com/api/rest/webhooks/event-names/)).
+`REFUNDED` and `REVERSED` carry the refund resource and map to a refund
+observation of the linked capture; a reversal is a chargeback.
+`CHECKOUT.ORDER.COMPLETED` is mapped too, but PayPal sends it to marketplaces
+and platforms only. PayPal's signature does not expire and the adapter does not
+check `PayPal-Transmission-Time`, so replay protection rests on the event store:
+keep event ids at least as long as PayPal retries (3 days).
+
+### Currencies and amounts
+
+`Money::$minorUnits` is the ISO 4217 minor unit (core contract). PayPal writes
+amounts as decimal strings with the ISO exponent, except HUF and TWD, which it
+takes without decimals ([PayPal currency codes](https://developer.paypal.com/reference/currency-codes/)):
+
+| Currency | ISO exponent | PayPal `value` | Adapter |
+|---|---|---|---|
+| HUF, TWD | 2 | whole units (`"1000"`) | refuses an amount not divisible by 100 with `InvalidArgumentException` before any request; sends `minorUnits / 100`; multiplies by 100 when reading |
+| JPY and other zero-exponent currencies | 0 | `"500"` | as ISO |
+| BHD, KWD and other three-exponent currencies | 3 | `"5.124"` | as ISO |
+| everything else | 2 | `"25.99"` | as ISO |
+
+### Limits
+
+- Capture mode is automatic only: `CaptureMethod::Manual` (authorize now,
+  capture later) is refused; there is no void/cancel.
+- No partial capture: `CapturePaymentRequest::$amount` is refused.
+- One purchase unit and one capture per order (see below).
+- `retrievePayment()` takes an `order` reference (`/v2/checkout/orders/{id}`)
+  or the `capture` reference `capturePayment()` returns
+  (`/v2/payments/captures/{id}`), so a `PENDING` capture can be followed.
+- `PaymentAttempt::$capturedAmount` is the capture's amount once it is
+  `COMPLETED` (or later refunded), zero while it is pending, declined or failed
+  and for an order not yet completed, and `null` for a completed order whose
+  response shows no capture.
+
+### Idempotency, timeouts and retries
+
+- `PayPal-Request-Id` carries the request's `idempotencyKey`. PayPal accepts at
+  most **108 characters**; a longer key is refused with
+  `InvalidArgumentException` before any request (the core allows 255). PayPal
+  keeps a request id for about 6 hours, not 24 like Stripe: a retry after that
+  repeats the operation.
+- A `CreatePaymentRequest` without a key gets a 36-character UUID from the core,
+  which the adapter sends. Capture and refund send `PayPal-Request-Id` only
+  when you set one; pass a stable key on every call you might retry.
+- The adapter sets no timeout and retries nothing. Configure a timeout on the
+  PSR-18 client and retry only keyed calls.
+- Webhook verification is a synchronous call to PayPal on every delivery,
+  inside the request PayPal is waiting on: give that client a short timeout so
+  a slow PayPal does not turn into slow acknowledgements and redelivery storms.
+- A cached access token is not dropped on `401`: after a secret rotation or a
+  revoked token, clear the cache entry (`PayPalPsr16TokenProvider`'s key) or
+  wait for its TTL.
 
 ### Single purchase unit, single capture
 

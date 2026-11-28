@@ -13,7 +13,7 @@
 
 ## Требования
 
-PHP 8.3-8.5, `rasuvaeff/payments` и настроенный транспорт на базе PSR-18.
+PHP 8.3-8.6, `rasuvaeff/payments` `^0.3` и настроенный транспорт на базе PSR-18.
 
 `psr/simple-cache` опционален: ставьте его только для
 `PayPalPsr16TokenProvider` (см. «Access-токены»). Больше ничто в пакете его не
@@ -130,6 +130,63 @@ $processor = PayPalWebhookProcessorFactory::create(
     eventAcceptance: new QueuedWebhookEventAcceptance(queue: $queue),
 );
 ```
+
+Подпишите вебхук на `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.PENDING`,
+`PAYMENT.CAPTURE.DECLINED` (`DENIED` — имя из Payments v1, тоже распознаётся),
+`PAYMENT.CAPTURE.REFUNDED`, `PAYMENT.CAPTURE.REVERSED` и
+`CHECKOUT.ORDER.APPROVED`
+([event names](https://developer.paypal.com/api/rest/webhooks/event-names/)).
+`REFUNDED` и `REVERSED` несут ресурс рефанда и маппятся в наблюдение рефанда по
+связанному capture; reversal — это чарджбэк. `CHECKOUT.ORDER.COMPLETED` тоже
+маппится, но PayPal шлёт его только маркетплейсам и платформам. Подпись PayPal
+не истекает, а `PayPal-Transmission-Time` адаптер не проверяет, поэтому защита
+от replay держится на event store: храните id событий не меньше, чем PayPal
+повторяет доставку (3 дня).
+
+### Валюты и суммы
+
+`Money::$minorUnits` — минорная единица ISO 4217 (контракт ядра). PayPal пишет
+суммы десятичной строкой с экспонентой ISO, кроме HUF и TWD — их он принимает
+без дробной части ([PayPal currency codes](https://developer.paypal.com/reference/currency-codes/)):
+
+| Валюта | Экспонента ISO | `value` у PayPal | Адаптер |
+|---|---|---|---|
+| HUF, TWD | 2 | целые единицы (`"1000"`) | сумму, не кратную 100, отвергает `InvalidArgumentException` до запроса; шлёт `minorUnits / 100`; при чтении умножает на 100 |
+| JPY и другие с экспонентой 0 | 0 | `"500"` | как ISO |
+| BHD, KWD и другие с экспонентой 3 | 3 | `"5.124"` | как ISO |
+| остальные | 2 | `"25.99"` | как ISO |
+
+### Ограничения
+
+- Только автоматический capture: `CaptureMethod::Manual` (авторизовать сейчас,
+  списать потом) отвергается; void/cancel нет.
+- Частичного capture нет: `CapturePaymentRequest::$amount` отвергается.
+- Одна purchase unit и один capture на заказ (см. ниже).
+- `retrievePayment()` принимает ссылку `order` (`/v2/checkout/orders/{id}`)
+  или ссылку `capture`, которую возвращает `capturePayment()`
+  (`/v2/payments/captures/{id}`), так что `PENDING` capture можно отслеживать.
+- `PaymentAttempt::$capturedAmount` — сумма capture, когда он `COMPLETED` (или
+  позже возвращён), ноль, пока он ждёт, отклонён или упал, и для ещё не
+  завершённого заказа; `null` — для завершённого заказа, в ответе которого
+  capture нет.
+
+### Идемпотентность, таймауты и ретраи
+
+- `PayPal-Request-Id` несёт `idempotencyKey` запроса. PayPal принимает не более
+  **108 символов**; более длинный ключ отвергается `InvalidArgumentException` до
+  запроса (ядро допускает 255). PayPal хранит request id около 6 часов, а не 24,
+  как Stripe: ретрай позже повторит операцию.
+- `CreatePaymentRequest` без ключа получает от ядра UUID из 36 символов, и
+  адаптер его шлёт. Capture и refund шлют `PayPal-Request-Id`, только если ключ
+  задан; передавайте стабильный ключ в каждый вызов, который может повториться.
+- Адаптер не задаёт таймаутов и ничего не повторяет. Настройте таймаут
+  PSR-18-клиента и повторяйте только вызовы с ключом.
+- Проверка вебхука — синхронный вызов PayPal на каждую доставку внутри запроса,
+  ответа на который ждёт PayPal: дайте этому клиенту короткий таймаут, чтобы
+  медленный PayPal не превратился в медленные подтверждения и лавину повторов.
+- Закэшированный access-токен не сбрасывается на `401`: после ротации секрета
+  или отзыва токена очистите запись кэша (ключ `PayPalPsr16TokenProvider`) или
+  дождитесь TTL.
 
 ### Одна purchase unit, один capture
 

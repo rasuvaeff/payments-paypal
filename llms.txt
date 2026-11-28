@@ -6,7 +6,20 @@ Install: `composer require rasuvaeff/payments-paypal`
 
 - Orders use `PaymentReference(kind: 'order')`; capture results use `kind: 'capture'`.
 - Refunds require a PayPal capture reference.
-- Use integer `Money`; the adapter performs ISO exponent conversion without floats.
+- Use integer `Money` (ISO 4217 minor units); the adapter converts to PayPal's
+  decimal `value` without floats. HUF/TWD are whole units at PayPal: an amount
+  not divisible by 100 throws `InvalidArgumentException` before any request.
+- `PayPal-Request-Id` (= `idempotencyKey`) is at most 108 characters; longer
+  throws before any request. A create without a key sends the core's UUID.
+- `retrievePayment()` accepts `order` and `capture` references.
+- `capturedAmount`: capture amount once COMPLETED/refunded, 0 while
+  pending/declined/failed or before completion, null if a completed order
+  shows no capture.
+- Webhooks: PAYMENT.CAPTURE.COMPLETED/PENDING/DECLINED/DENIED/REFUNDED/REVERSED,
+  CHECKOUT.ORDER.APPROVED/COMPLETED; REFUNDED/REVERSED map to a refund
+  observation of the linked capture.
+- Mappers wrap value-object errors into `MalformedResponseException`.
+- `PayPalCredentials` refuses ":" in the client id.
 - Production webhooks require `PayPalApiWebhookVerifier` and exact raw body
   bytes. The verifier forwards the received body VERBATIM into `webhook_event`
   (via `RawJsonRequestBuilderInterface::buildRawJson()`), never a

@@ -49,7 +49,14 @@ No PHP/Composer on the host. Use `make build`, `make test`, `make mutation`,
   one request only; `PayPalPsr16TokenProvider` is the cross-process variant.
   Do not describe either as saving the OAuth round trip per token lifetime
   without naming the runtime that makes it true.
-- Amount conversion uses ISO currency exponents and integer minor units only.
+- Amount conversion uses ISO currency exponents and integer minor units only,
+  all in `Internal\PayPalMoney`; HUF/TWD are whole units at PayPal (divisible by
+  100, sent `/100`). A new currency rule goes there and into the README table.
+- `PayPal-Request-Id` is capped at 108 characters before any request,
+  including the token call.
+- Mapper entry points run through `PayPalResponseMapper::guard()`, which turns
+  value-object `InvalidArgumentException` into `MalformedResponseException`;
+  anything else escaping a webhook mapper is answered 503 and redelivered forever.
 - OAuth credentials and access tokens stay in authentication headers.
 - `fixtures/v1/` is redacted, deterministic compatibility surface.
 - `examples/` is public contract and must remain runnable.

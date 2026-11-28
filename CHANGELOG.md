@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+No version of this package has been tagged yet; everything below ships in the
+first release.
+
 ### Security
 
 - Webhook verification forwards the received body byte for byte instead of a
@@ -22,6 +25,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   property.
 
 ### Added
+
+- `retrievePayment()` with a `capture` reference reads
+  `/v2/payments/captures/{id}`, so a `PENDING` capture can be followed.
+- `PaymentAttempt::$capturedAmount` (core 0.3): the capture's amount once
+  completed, zero while pending, declined or failed.
+- Webhooks `PAYMENT.CAPTURE.DECLINED` (Payments v2 name; `DENIED` kept),
+  `PAYMENT.CAPTURE.REFUNDED` and `PAYMENT.CAPTURE.REVERSED`, the last two
+  mapped to refund observations of the linked capture.
+- The approval link is also read from `rel=payer-action`.
 
 - `PayPalPsr16TokenProvider` (and `PayPalGatewayFactory::withSharedCachedOAuth()`)
   caches the access token in a PSR-16 cache, so the OAuth exchange is paid once
@@ -45,6 +57,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** requires `rasuvaeff/payments` `^0.3`; PHP 8.3-8.6.
+
 - **Breaking:** requires `rasuvaeff/payments` `^0.2` (was `^0.1`, which resolved only to 0.1.0) and `rasuvaeff/payments-testing` `^0.1.2`. Core 0.2 fences webhook claims: `WebhookEventStoreInterface::claim()` returns `?WebhookClaimToken` and `complete()`/`release()` take the token, so a worker whose lease was taken over can no longer release the new owner's live claim. The adapter's own code is unchanged; an application must implement its event store against the 0.2 interface (see the core README), and it can now install this adapter next to the current core.
 - A refund's payment reference is taken from the response first and falls back
   to the request, matching the Stripe adapter.
@@ -64,6 +78,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gates named-literal arguments.
 
 ### Fixed
+
+- `Money` is ISO 4217 minor units (core 0.3 contract): HUF and TWD are sent in
+  whole units and an amount not divisible by 100 is refused before any request;
+  `Money(100000, 'HUF')` went out as `"1000.00"`, which PayPal refuses
+  (https://developer.paypal.com/reference/currency-codes/). A zero amount
+  (`"0.00"`) no longer fails to decode.
+- A `PayPal-Request-Id` longer than 108 characters is refused before any
+  request instead of being answered 400 by PayPal.
+- A value a core value object refuses is `MalformedResponseException`, not a
+  bare `InvalidArgumentException` that made the webhook pipeline answer 503.
+- A refund failure is recognized from an explicit list of Payments v2 refund
+  issues instead of any code containing `REFUND`.
+- `PayPalCredentials` refuses `:` in the client id (RFC 7617; the core's
+  `AuthContext::basic()` refuses it too).
+- `benchmarks/` is tracked: a clean clone failed the Unit suite with
+  `File or directory not found`.
+- The sandbox suite used a nonexistent PSR-18 client class and missed the
+  token provider's clock; it now uses Guzzle, targets only the sandbox and
+  skips without credentials.
 
 - Order create and capture send `Prefer: return=representation`. PayPal's default is `return=minimal` — "id, status and HATEOAS links" (https://github.com/paypal/paypal-rest-api-specifications/blob/main/openapi/checkout_orders_v2.json, parameter `Prefer`; its `00_orders_create` example carries no `purchase_units`) — and the order mapper requires the purchase unit and `create_time`, so `createPayment()` raised `MalformedResponseException` after PayPal had created the order and the caller never got the approve link. Not verified against the live sandbox (the sandbox suite is broken, see the review).
 - A `COMPLETED` order no longer maps to `Succeeded` regardless of its capture. PayPal's `order_status` has no pending or declined value — those live in `purchase_units[].payments.captures[].status` (https://github.com/paypal/paypal-rest-api-specifications/blob/main/openapi/checkout_orders_v2.json, schemas `order_status`/`capture_status`) — so an eCheck in review or a declined capture was reported as paid by both `retrievePayment()` and the `CHECKOUT.ORDER.COMPLETED` webhook. A completed order now takes the state of its single capture (`rawStatus` is the capture status, `failure` comes from the capture), a completed order showing no capture is `Processing`, and more than one capture raises `MalformedResponseException`. Capture status `FAILED` now maps to `Failed` and `REFUNDED`/`PARTIALLY_REFUNDED` to `Succeeded` (all three fell to `Pending`); without that a completed order whose capture was refunded would have read as unpaid. **Behaviour change** for consumers that relied on `COMPLETED` meaning `Succeeded`.
