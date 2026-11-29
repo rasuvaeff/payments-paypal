@@ -56,15 +56,16 @@ final readonly class PayPalResponseDecoder implements ResponseDecoderInterface
     private const int HTTP_SUCCESS_MAXIMUM = 299;
     private const int MESSAGE_MAXIMUM_LENGTH = 1_024;
 
-    /** @return array<string, mixed> */
-    #[\Override]
     /**
      * The status decides before the body is read. Only a 2xx answer must be a
      * JSON object; an error answer whose body is not one — the HTML or empty
      * page a load balancer, CDN or WAF serves during an outage — is still
      * classified by its status, so a 5xx stays a retryable `ServerException`
      * rather than a `MalformedResponseException`.
+     *
+     * @return array<string, mixed>
      */
+    #[\Override]
     public function decode(ResponseInterface $response): array
     {
         $status = $response->getStatusCode();
