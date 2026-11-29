@@ -269,7 +269,18 @@ final readonly class PayPalResponseMapper
         $retry = trim($response->getHeaderLine('Retry-After'));
         $retryAfter = preg_match('/^[0-9]+\z/', $retry) === 1 ? filter_var($retry, FILTER_VALIDATE_INT) : null;
 
-        return new ProviderRequestInfo(receivedAt: $receivedAt, requestId: $requestId !== '' ? $requestId : null, retryAfterSeconds: is_int($retryAfter) && $retryAfter >= 0 ? $retryAfter : null);
+        try {
+            return new ProviderRequestInfo(receivedAt: $receivedAt, requestId: $requestId !== '' ? $requestId : null, retryAfterSeconds: is_int($retryAfter) && $retryAfter >= 0 ? $retryAfter : null);
+        } catch (\InvalidArgumentException $exception) {
+            // A diagnostic header the core VO refuses (a request id above its
+            // byte cap) is a provider answer the contract rejects — the same
+            // translation the payload mappers do, not a raw TypeError-grade
+            // escape from the mapper.
+            throw new MalformedResponseException(
+                'PayPal response contains a value the payment contract rejects: ' . $exception->getMessage(),
+                previous: $exception,
+            );
+        }
     }
 
     /**

@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+Review 2026-11-28 pass 3 fixes (#2).
+
+- **Breaking:** `PayPalResponseDecoder::decode()` decides by status before reading the body, as the core `JsonResponseDecoder` does. A non-2xx answer whose body is not a JSON object — the HTML or empty page a load balancer, CDN or WAF serves during an outage — now raises the status exception (`ServerException` and friends) instead of `MalformedResponseException`, so a retry policy built on the core taxonomy no longer treats a transient outage as permanent. A 2xx answer still must be a JSON object.
+- **Fixed:** the decoder rewinds a seekable body stream before reading it, so a logging middleware that already consumed the body no longer turns every answer into "not valid JSON".
+- **Fixed:** the provider error text carried into the exception (`message`, `name`, `issue`, `field`, `debug_id`) is capped at 1024 bytes and cut back to a valid UTF-8 boundary, as the core decoder caps its own provider messages.
+- **Fixed:** `PayPalResponseMapper::requestInfo()` maps a refusal of the core `ProviderRequestInfo` (an over-long `PayPal-Debug-Id`) to `MalformedResponseException` instead of leaking the raw `InvalidArgumentException` (adapter contract: VO errors in a mapper become the terminal malformed exception).
+- **Fixed:** style: exception messages in `PayPalGateway` use single quotes; the inline `\Rasuvaeff\Payments\PaymentMethodReference` is imported.
+
 ## 0.1.0 — 2026-11-28
 
 Initial release. Requires PHP 8.3-8.6 and `rasuvaeff/payments` `^0.3`; the

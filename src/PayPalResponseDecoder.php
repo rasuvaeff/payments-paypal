@@ -54,26 +54,55 @@ final readonly class PayPalResponseDecoder implements ResponseDecoderInterface
     private const string PREVIOUS_REQUEST_IN_PROGRESS = 'PREVIOUS_REQUEST_IN_PROGRESS';
     private const int HTTP_SUCCESS_MINIMUM = 200;
     private const int HTTP_SUCCESS_MAXIMUM = 299;
+    private const int MESSAGE_MAXIMUM_LENGTH = 1_024;
 
     /** @return array<string, mixed> */
     #[\Override]
+    /**
+     * The status decides before the body is read. Only a 2xx answer must be a
+     * JSON object; an error answer whose body is not one — the HTML or empty
+     * page a load balancer, CDN or WAF serves during an outage — is still
+     * classified by its status, so a 5xx stays a retryable `ServerException`
+     * rather than a `MalformedResponseException`.
+     */
     public function decode(ResponseInterface $response): array
     {
-        $payload = $this->payload(response: $response);
         $status = $response->getStatusCode();
+        $body = $this->body(response: $response);
 
         if ($status >= self::HTTP_SUCCESS_MINIMUM && $status <= self::HTTP_SUCCESS_MAXIMUM) {
-            return $payload;
+            return $this->object(body: $body);
+        }
+
+        try {
+            $payload = $this->object(body: $body);
+        } catch (MalformedResponseException) {
+            $payload = [];
         }
 
         throw $this->exception(response: $response, payload: $payload);
     }
 
+    /**
+     * A logging middleware that already read the body leaves the stream
+     * at its end, and getContents() reads only what remains.
+     */
+    private function body(ResponseInterface $response): string
+    {
+        $stream = $response->getBody();
+
+        if ($stream->isSeekable()) {
+            $stream->rewind();
+        }
+
+        return $stream->getContents();
+    }
+
     /** @return array<string, mixed> */
-    private function payload(ResponseInterface $response): array
+    private function object(string $body): array
     {
         try {
-            $decoded = json_decode($response->getBody()->getContents(), associative: false, depth: 512, flags: JSON_THROW_ON_ERROR);
+            $decoded = json_decode($body, associative: false, depth: 512, flags: JSON_THROW_ON_ERROR);
         } catch (\JsonException $exception) {
             throw new MalformedResponseException('PayPal response is not valid JSON', previous: $exception);
         }
@@ -162,6 +191,27 @@ final readonly class PayPalResponseDecoder implements ResponseDecoderInterface
     /** @param array<string, mixed> $payload */
     private function optionalString(array $payload, string $key): ?string
     {
-        return isset($payload[$key]) && is_string($payload[$key]) && trim($payload[$key]) !== '' ? $payload[$key] : null;
+        $value = isset($payload[$key]) && is_string($payload[$key]) && trim($payload[$key]) !== ''
+            ? $payload[$key]
+            : null;
+
+        return $value === null ? null : $this->truncate(value: $value);
+    }
+
+    /**
+     * Provider error text ends up in an exception message, and exception
+     * messages end up in logs and error reports. It echoes request fields back
+     * and carries no documented length bound, so it is capped before being
+     * carried any further.
+     */
+    private function truncate(string $value): string
+    {
+        $capped = substr($value, 0, self::MESSAGE_MAXIMUM_LENGTH);
+
+        while (preg_match('//u', $capped) !== 1) {
+            $capped = substr($capped, 0, -1);
+        }
+
+        return $capped;
     }
 }
