@@ -13,7 +13,7 @@
 
 ## Требования
 
-PHP 8.3-8.6, `rasuvaeff/payments` `^0.3` и настроенный транспорт на базе PSR-18.
+PHP 8.3-8.6, `rasuvaeff/payments` `^0.4` и настроенный транспорт на базе PSR-18.
 
 `psr/simple-cache` опционален: ставьте его только для
 `PayPalPsr16TokenProvider` (см. «Access-токены»). Больше ничто в пакете его не

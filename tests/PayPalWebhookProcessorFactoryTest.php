@@ -12,6 +12,7 @@ use Rasuvaeff\Payments\ObservedPaymentEvent;
 use Rasuvaeff\Payments\PaymentProvider;
 use Rasuvaeff\Payments\ProcessedWebhook;
 use Rasuvaeff\Payments\WebhookAcknowledgementPolicy;
+use Rasuvaeff\Payments\WebhookClaimState;
 use Rasuvaeff\Payments\WebhookClaimToken;
 use Rasuvaeff\Payments\WebhookEventAcceptanceInterface;
 use Rasuvaeff\Payments\WebhookEventQueueInterface;
@@ -146,12 +147,16 @@ final class InMemoryEventStore implements WebhookEventStoreInterface
     private array $completed = [];
 
     #[\Override]
-    public function claim(PaymentProvider $provider, string $providerEventId): ?WebhookClaimToken
+    public function claim(PaymentProvider $provider, string $providerEventId): WebhookClaimToken|WebhookClaimState
     {
         $key = $provider->value . ':' . $providerEventId;
 
-        if (isset($this->claims[$key]) || isset($this->completed[$key])) {
-            return null;
+        if (isset($this->completed[$key])) {
+            return WebhookClaimState::Completed;
+        }
+
+        if (isset($this->claims[$key])) {
+            return WebhookClaimState::InFlight;
         }
 
         return $this->claims[$key] = WebhookClaimToken::generate();
