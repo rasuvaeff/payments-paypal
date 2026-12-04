@@ -13,7 +13,7 @@ Provider-neutral PayPal Orders, captures, refunds, OAuth and network-verified we
 
 ## Requirements
 
-PHP 8.3-8.6, `rasuvaeff/payments` `^0.3` and a PSR-18-backed transport configuration.
+PHP 8.3-8.6, `rasuvaeff/payments` `^0.4` and a PSR-18-backed transport configuration.
 
 `psr/simple-cache` is optional: install it only to use
 `PayPalPsr16TokenProvider` (see *Access tokens*). Nothing else in the package

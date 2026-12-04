@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.3.0 — 2026-12-04
+
+- **Dependencies:** `rasuvaeff/payments` ^0.3 → ^0.4 (and `rasuvaeff/payments-testing` ^0.2 → ^0.3 in development). payments 0.4.0 answers a webhook event another attempt is still processing with 503 instead of a replay 204 (rasuvaeff/payments#22); an application's `WebhookEventStoreInterface` must now return `WebhookClaimState::Completed` or `WebhookClaimState::InFlight` from `claim()` instead of `null`. No adapter code changes.
+
 ## 0.2.1 — 2026-11-29
 
 - **Fixed:** `PayPalResponseDecoder::decode()` had two docblocks around `#[\Override]`, which left the `@return` type detached from the method; they are merged. No behaviour change.
