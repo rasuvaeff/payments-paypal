@@ -110,13 +110,28 @@ final readonly class PayPalGateway implements PaymentGatewayInterface, CaptureGa
         if (strlen($request->operationId->value) <= 127) {
             $unit['custom_id'] = $request->operationId->value;
         }
+        $data = [
+            'intent' => 'CAPTURE',
+            'purchase_units' => [$unit],
+        ];
+
+        // Where PayPal sends the buyer after the approval page: back to the
+        // shop once they approve, or to the cancel address when they back out.
+        $experienceContext = [];
+        if ($request->returnUrl !== null) {
+            $experienceContext['return_url'] = $request->returnUrl;
+        }
+        if ($request->cancelUrl !== null) {
+            $experienceContext['cancel_url'] = $request->cancelUrl;
+        }
+        if ($experienceContext !== []) {
+            $data['payment_source'] = ['paypal' => ['experience_context' => $experienceContext]];
+        }
+
         [$payload, $info] = $this->send(
             method: 'POST',
             path: '/v2/checkout/orders',
-            data: [
-                'intent' => 'CAPTURE',
-                'purchase_units' => [$unit],
-            ],
+            data: $data,
             idempotencyKey: $request->idempotencyKey,
             fullRepresentation: true,
             ordersApi: true,

@@ -184,6 +184,18 @@ final class PayPalConfigurationTest
      * and serializing it is refused outright rather than writing it to a cache
      * or a session.
      */
+    public function fingerprintsTheClientIdWithinAScope(): void
+    {
+        $credentials = new PayPalCredentials(clientId: 'client-a', clientSecret: 'secret');
+
+        Assert::same($credentials->fingerprint(), substr(hash('sha256', "client-a\n"), 0, 16));
+        Assert::same($credentials->fingerprint(scope: 'live'), substr(hash('sha256', "client-a\nlive"), 0, 16));
+        Assert::same(
+            (new PayPalCredentials(clientId: 'client-a', clientSecret: 'another-secret'))->fingerprint(scope: 'live'),
+            $credentials->fingerprint(scope: 'live'),
+        );
+    }
+
     public function keepsCredentialsOutOfDumpsAndSerialization(): void
     {
         $credentials = new PayPalCredentials(clientId: 'client-id', clientSecret: 'client-secret');

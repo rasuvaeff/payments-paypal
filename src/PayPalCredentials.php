@@ -39,6 +39,20 @@ final readonly class PayPalCredentials
         return AuthContext::basic(username: $this->clientId, password: $this->clientSecret);
     }
 
+    /**
+     * A stable tag for these credentials within a scope: 16 hex characters
+     * of SHA-256 over the client id and the scope. It tells one client id
+     * from another — and, with the API base URI as the scope, sandbox from
+     * live — without carrying either value, which is what a shared cache key
+     * needs.
+     *
+     * @return non-empty-string
+     */
+    public function fingerprint(string $scope = ''): string
+    {
+        return substr(hash('sha256', $this->clientId . "\n" . $scope), 0, 16);
+    }
+
     /** @return non-empty-string */
     private function token(string $value, string $name): string
     {

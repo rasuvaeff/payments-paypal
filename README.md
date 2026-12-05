@@ -13,7 +13,7 @@ Provider-neutral PayPal Orders, captures, refunds, OAuth and network-verified we
 
 ## Requirements
 
-PHP 8.3-8.6, `rasuvaeff/payments` `^0.4` and a PSR-18-backed transport configuration.
+PHP 8.3-8.6, `rasuvaeff/payments` `^0.5` and a PSR-18-backed transport configuration.
 
 `psr/simple-cache` is optional: install it only to use
 `PayPalPsr16TokenProvider` (see *Access tokens*). Nothing else in the package
@@ -49,6 +49,44 @@ $gateway = PayPalGatewayFactory::withCachedOAuth(
     config: new PayPalGatewayConfig(apiBaseUri: 'https://api-m.sandbox.paypal.com', sandbox: true),
 );
 ```
+
+### Buyer approval and return
+
+A PayPal payment is approved by the buyer on PayPal's page, so creating the
+order is only the first step. Pass where PayPal should send the buyer
+afterwards:
+
+```php
+$attempt = $gateway->createPayment(new CreatePaymentRequest(
+    operationId: new OperationId(value: 'order-2026-0001'),
+    amount: new Money(minorUnits: 2599, currency: 'USD'),
+    returnUrl: 'https://shop.example/orders/2026-0001/paypal-return',
+    cancelUrl: 'https://shop.example/orders/2026-0001/paypal-cancel',
+));
+
+// $attempt->nextAction is a RedirectToUrl with the approval link
+```
+
+Both URLs travel as `payment_source.paypal.experience_context.return_url` and
+`cancel_url`; each is optional and sent only when given. Without a `returnUrl`
+PayPal has no address of yours to send the buyer back to, and the redirect flow
+only works when the approval is driven by PayPal's JS SDK on your page.
+
+When the buyer lands on the return URL, the URL itself proves nothing. Then:
+
+1. `retrievePayment()` with the order reference. An approved order is
+   `RequiresCapture`.
+2. `capturePayment()` with an idempotency key you have stored, so a timeout
+   can be retried with the same key.
+3. Store the reference the capture returns (kind `capture`): refunds and the
+   `PAYMENT.CAPTURE.*` webhooks are addressed by the capture id, not the order
+   id.
+
+A new order is reported as `Pending` or `RequiresAction`, whichever status
+PayPal answers with (`CREATED` or `PAYER_ACTION_REQUIRED`); in both cases the
+approval link is in `nextAction`. Do not wait for `Canceled` on an order the
+buyer abandons: the adapter reports it only for an order PayPal marks `VOIDED`,
+so give an unapproved order your own expiry.
 
 ### Access tokens
 
@@ -100,6 +138,16 @@ $gateway = PayPalGatewayFactory::withSharedCachedOAuth(
     clock: $clock,
 );
 ```
+
+The cache key must differ for every client id and environment that share a
+cache: two providers with different credentials under one key read each other's
+token, and a gateway then creates orders on the other PayPal account.
+`withSharedCachedOAuth()` takes care of it — without a `cacheKey` it derives
+one from the client id and the API base URI (`PayPalCredentials::fingerprint()`),
+so two merchant accounts, or sandbox and live, stay apart. A key you pass is
+used as it is. `PayPalPsr16TokenProvider` built by hand defaults to one
+constant key (`DEFAULT_CACHE_KEY`): pass your own `cacheKey` as soon as more
+than one set of credentials can reach the cache.
 
 The stored TTL already subtracts the safety margin, so a cache hit is a token
 PayPal still accepts even if the two clocks disagree by up to that margin.
@@ -204,6 +252,28 @@ takes without decimals ([PayPal currency codes](https://developer.paypal.com/ref
   `null` when the response does not say — a `COMPLETED` order that shows no
   capture, or an undocumented capture status.
 
+### What this adapter does not cover
+
+Besides the limits above, these parts of a request and of PayPal are outside
+the adapter:
+
+| Not covered | Notes |
+|---|---|
+| `metadata`, `customer`, `confirmationMethod` of the create request | not sent; `operationId` goes out as `custom_id` when it fits 127 characters |
+| Items, amount breakdown, shipping, payer details | the order carries one amount and an optional description |
+| Fees, net amount, seller protection | not read from the response |
+| Authorize, void, reauthorize | see Limits |
+| Vault and saved payment methods, subscriptions, billing agreements, payouts | not available |
+| Disputes | `CUSTOMER.DISPUTE.*` events are answered as unknown and ignored; follow disputes in the PayPal dashboard |
+| Partner and multi-seller headers (`PayPal-Partner-Attribution-Id`, `PayPal-Auth-Assertion`) | not sent |
+| Local webhook signature verification | every delivery is verified with a call to PayPal (see Webhooks) |
+| Creating or listing webhooks | take the `webhook_id` of each environment from the dashboard |
+
+The unit tests run on hand-written fixtures. The sandbox suite (see
+Development) is the only part that talks to PayPal, and it needs your sandbox
+credentials: run it, and one full approval through your own checkout, before
+going live.
+
 ### Idempotency, timeouts and retries
 
 - `PayPal-Request-Id` carries the request's `idempotencyKey`. Orders v2 (order
@@ -290,7 +360,9 @@ trip in PHP — non-ASCII gets escaped, an empty object becomes an empty array, 
 trailing zero disappears — so a re-encoded document is neither the one PayPal
 signed nor the one the mapper later acts on.
 
-Access tokens live in memory only. `PayPalAccessToken` and `PayPalCredentials`
+Access tokens stay in memory unless you choose `PayPalPsr16TokenProvider`,
+which stores the token in the PSR-16 cache you give it: treat that cache as a
+credential store. `PayPalAccessToken` and `PayPalCredentials`
 mark their inputs `#[\SensitiveParameter]`, which redacts stack traces, and
 additionally hide the value from `__debugInfo()` and refuse `__serialize()` —
 a dump or a cache write is how a credential usually escapes, and the attribute

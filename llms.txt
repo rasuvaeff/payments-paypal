@@ -46,7 +46,7 @@ Install: `composer require rasuvaeff/payments-paypal`
   decode/re-encode round trip: PHP escapes non-ASCII, renders `{}` as `[]` and
   drops a trailing zero, so a re-encoded document is neither the signed one nor
   the one the mapper acts on.
-- Access tokens live in memory only; never log or persist them.
+- Access tokens stay in memory unless `PayPalPsr16TokenProvider` is used (it stores the token in the given PSR-16 cache); never log them.
   `PayPalCredentials` and `PayPalAccessToken` redact `__debugInfo()` (under the
   mangled private-property keys, so Symfony VarDumper replaces the value
   instead of showing it beside the mask; `var_export()`/`(array)` are not
@@ -92,6 +92,19 @@ Token providers:
   This is the variant for php-fpm. TTL already subtracts the margin; a token
   already inside its margin is used but not stored. Wire it in one call with
   `PayPalGatewayFactory::withSharedCachedOAuth()`.
+  The cache key MUST differ per client id and environment sharing a cache, or
+  one gateway uses another account's token. `withSharedCachedOAuth()` derives
+  it by default (`DEFAULT_CACHE_KEY . '.' . $credentials->fingerprint(scope:
+  apiBaseUri)`); the hand-built provider defaults to the constant
+  `DEFAULT_CACHE_KEY` — pass `cacheKey` yourself there.
+- `CreatePaymentRequest::$returnUrl` / `$cancelUrl` are sent as
+  `payment_source.paypal.experience_context.return_url` / `cancel_url` (each
+  only when given). On the buyer's return: `retrievePayment(order)` →
+  `RequiresCapture` → `capturePayment()` with a stored key → keep the returned
+  `capture` reference (refunds and `PAYMENT.CAPTURE.*` use the capture id).
+- Not sent: `metadata`, `customer`, `confirmationMethod`. Not covered: items,
+  shipping, payer details, fees, authorize/void, vault, subscriptions,
+  disputes (`CUSTOMER.DISPUTE.*` ignored as unknown), partner headers.
 
 Factories (default composition from PSR implementations):
 
