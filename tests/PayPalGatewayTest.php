@@ -127,6 +127,61 @@ final class PayPalGatewayTest
         $this->assertSentRequest($requests[4], method: 'GET', uri: 'https://api-m.paypal.com/v2/payments/refunds/REFUND_1');
     }
 
+    /**
+     * Without these the buyer has nowhere to go after the approval page (#10).
+     *
+     * @param array<string, string> $expected
+     */
+    #[DataProvider('experienceContextProvider')]
+    public function sendsReturnAndCancelUrlsInTheExperienceContext(?string $returnUrl, ?string $cancelUrl, array $expected): void
+    {
+        $transport = $this->transportReturning($this->response('order-created'));
+        $gateway = $this->gateway(transport: $transport);
+        $gateway->createPayment(new CreatePaymentRequest(
+            operationId: new OperationId(value: 'create-1'),
+            amount: new Money(minorUnits: 2599, currency: 'USD'),
+            returnUrl: $returnUrl,
+            cancelUrl: $cancelUrl,
+        ));
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 1);
+
+        Assert::same($this->decodedBody($sent->last()), [
+            'intent' => 'CAPTURE',
+            'purchase_units' => [[
+                'amount' => ['currency_code' => 'USD', 'value' => '25.99'],
+                'custom_id' => 'create-1',
+            ]],
+            'payment_source' => ['paypal' => ['experience_context' => $expected]],
+        ]);
+    }
+
+    /** @return iterable<string, array{string|null, string|null, array<string, string>}> */
+    public static function experienceContextProvider(): iterable
+    {
+        yield 'both' => [
+            'https://shop.test/orders/42/return',
+            'https://shop.test/orders/42/cancel',
+            ['return_url' => 'https://shop.test/orders/42/return', 'cancel_url' => 'https://shop.test/orders/42/cancel'],
+        ];
+        yield 'return only' => ['https://shop.test/orders/42/return', null, ['return_url' => 'https://shop.test/orders/42/return']];
+        yield 'cancel only' => [null, 'https://shop.test/orders/42/cancel', ['cancel_url' => 'https://shop.test/orders/42/cancel']];
+    }
+
+    public function sendsNoPaymentSourceWithoutReturnOrCancelUrl(): void
+    {
+        $transport = $this->transportReturning($this->response('order-created'));
+        $gateway = $this->gateway(transport: $transport);
+        $gateway->createPayment(new CreatePaymentRequest(
+            operationId: new OperationId(value: 'create-1'),
+            amount: new Money(minorUnits: 2599, currency: 'USD'),
+        ));
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 1);
+
+        Assert::false(array_key_exists('payment_source', $this->decodedBody($sent->last())));
+    }
+
     public function omitsOptionalOrderFieldsAndRespectsCustomIdBoundary(): void
     {
         $transport = $this->transportReturning($this->response('order-created'), $this->response('order-created'), $this->response('order-created'));

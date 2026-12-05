@@ -101,6 +101,12 @@ final readonly class PayPalGatewayFactory
      * token serves every process until it expires.
      *
      * This is the variant to use under php-fpm.
+     *
+     * Without a `$cacheKey` the token is stored under a key derived from the
+     * client id and the API base URI, so gateways for different PayPal
+     * accounts or environments that share one cache never read each other's
+     * token. A given key is used as it is: make it differ per client id and
+     * environment yourself.
      */
     public static function withSharedCachedOAuth(
         PayPalCredentials $credentials,
@@ -108,11 +114,12 @@ final readonly class PayPalGatewayFactory
         ClientInterface $client,
         RequestFactoryInterface&StreamFactoryInterface $requestFactory,
         ClockInterface $clock,
-        string $cacheKey = PayPalPsr16TokenProvider::DEFAULT_CACHE_KEY,
+        ?string $cacheKey = null,
         int $safetyMarginSeconds = 60,
         ?PayPalGatewayConfig $config = null,
     ): PayPalGateway {
         $config ??= new PayPalGatewayConfig();
+        $cacheKey ??= PayPalPsr16TokenProvider::DEFAULT_CACHE_KEY . '.' . $credentials->fingerprint(scope: $config->apiBaseUri);
         $transport = new Psr18Transport(client: $client);
         $decoder = new PayPalResponseDecoder();
 

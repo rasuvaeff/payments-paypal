@@ -98,6 +98,92 @@ final class PayPalGatewayFactoryTest
         Assert::same($secondRequest->getHeaderLine('Authorization'), 'Bearer cached-token-1');
     }
 
+    /**
+     * One constant key made two gateways with different credentials read each
+     * other's token from a shared cache — and act on the other account (#9).
+     */
+    public function keepsSharedTokensApartPerClientIdAndEnvironment(): void
+    {
+        $cache = new ArrayCache();
+        $live = new PayPalGatewayConfig();
+        $sandbox = new PayPalGatewayConfig(apiBaseUri: 'https://api-m.sandbox.paypal.com', sandbox: true);
+
+        $this->createThroughSharedCache(cache: $cache, clientId: 'client-a', token: 'token-a-live', config: $live);
+        $this->createThroughSharedCache(cache: $cache, clientId: 'client-b', token: 'token-b-live', config: $live);
+        $this->createThroughSharedCache(cache: $cache, clientId: 'client-a', token: 'token-a-sandbox', config: $sandbox);
+
+        $prefix = 'rasuvaeff.payments.paypal.access-token.';
+        Assert::same($cache->values, [
+            $prefix . substr(hash('sha256', "client-a\nhttps://api-m.paypal.com"), 0, 16) => 'token-a-live',
+            $prefix . substr(hash('sha256', "client-b\nhttps://api-m.paypal.com"), 0, 16) => 'token-b-live',
+            $prefix . substr(hash('sha256', "client-a\nhttps://api-m.sandbox.paypal.com"), 0, 16) => 'token-a-sandbox',
+        ]);
+    }
+
+    public function reusesTheSharedTokenOfTheSameCredentials(): void
+    {
+        $cache = new ArrayCache();
+        $this->createThroughSharedCache(cache: $cache, clientId: 'client-a', token: 'token-a', config: new PayPalGatewayConfig());
+
+        $request = $this->createThroughSharedCache(cache: $cache, clientId: 'client-a', token: null, config: new PayPalGatewayConfig());
+
+        Assert::same($request->getHeaderLine('Authorization'), 'Bearer token-a');
+    }
+
+    public function usesAGivenSharedCacheKeyAsItIs(): void
+    {
+        $cache = new ArrayCache();
+        $this->createThroughSharedCache(
+            cache: $cache,
+            clientId: 'client-a',
+            token: 'token-a',
+            config: new PayPalGatewayConfig(),
+            cacheKey: 'tenant-7.paypal',
+        );
+
+        Assert::same($cache->values, ['tenant-7.paypal' => 'token-a']);
+    }
+
+    /**
+     * Creates an order through a gateway on the shared cache and returns the
+     * order request. With a `$token` the client first answers a token
+     * exchange; with `null` it has only the order answer, so an exchange
+     * would fail the call.
+     */
+    private function createThroughSharedCache(
+        ArrayCache $cache,
+        string $clientId,
+        ?string $token,
+        PayPalGatewayConfig $config,
+        ?string $cacheKey = null,
+    ): RequestInterface {
+        $client = Understudy::for(ClientInterface::class);
+        $responses = [new Response(status: 200, body: Fixture::read(name: 'order-created'))];
+
+        if ($token !== null) {
+            array_unshift($responses, new Response(status: 200, body: '{"access_token":"' . $token . '","expires_in":3600}'));
+        }
+
+        when(fn() => $client->sendRequest(Arg::any()))->returns(...$responses);
+        $gateway = PayPalGatewayFactory::withSharedCachedOAuth(
+            credentials: new PayPalCredentials(clientId: $clientId, clientSecret: 'secret'),
+            cache: $cache,
+            client: $client,
+            requestFactory: new Psr17Factory(),
+            clock: new FixedClock(),
+            cacheKey: $cacheKey,
+            config: $config,
+        );
+        $gateway->createPayment(request: new CreatePaymentRequest(
+            operationId: new OperationId(value: 'op_shared'),
+            amount: new Money(minorUnits: 2599, currency: 'USD'),
+        ));
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $client->sendRequest($sent->capture()), times: \count($responses));
+
+        return $sent->last();
+    }
+
     public function honorsASandboxConfiguration(): void
     {
         $factory = new Psr17Factory();

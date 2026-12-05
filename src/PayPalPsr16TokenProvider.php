@@ -24,8 +24,15 @@ use Rasuvaeff\Payments\AuthContext;
  * disagree by up to that margin.
  *
  * The token is a credential: point this at a cache backend your application
- * trusts with credentials, and give the key its own namespace when a cache is
- * shared between tenants.
+ * trusts with credentials.
+ *
+ * The cache key must differ for every client id and environment that share a
+ * cache. Two providers with different credentials under one key read each
+ * other's token, and a gateway then acts on the other PayPal account. The
+ * default key is one constant: pass your own when more than one set of
+ * credentials can reach the cache, or build the gateway with
+ * {@see PayPalGatewayFactory::withSharedCachedOAuth()}, which derives the key
+ * from the client id and the API base URI.
  *
  * Concurrent misses may exchange more than one token — PayPal allows this and
  * every caller still receives a valid token. Locking would cost more than the
