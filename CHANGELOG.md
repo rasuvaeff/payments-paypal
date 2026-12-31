@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.4.1 — 2026-12-31
 
 - **Fixed:** a connection lost while the response body was being read escaped `PayPalResponseDecoder` as a bare `\RuntimeException` instead of a `PaymentException`. A client that hands the response out before its body has arrived can fail there, after the transport has returned. An error answer now keeps the exception of its status (a 503 stays a `ServerException`); a 2xx answer becomes a `TransportException`, because the operation may have happened: repeat it with the same idempotency key (#15).
 
