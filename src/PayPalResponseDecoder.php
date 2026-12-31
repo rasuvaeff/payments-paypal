@@ -15,6 +15,7 @@ use Rasuvaeff\Payments\RateLimitedException;
 use Rasuvaeff\Payments\RefundFailedException;
 use Rasuvaeff\Payments\ResponseDecoderInterface;
 use Rasuvaeff\Payments\ServerException;
+use Rasuvaeff\Payments\TransportException;
 use Rasuvaeff\Payments\UnauthorizedException;
 use Rasuvaeff\PaymentsPayPal\Internal\PayPalPayload;
 
@@ -63,21 +64,24 @@ final readonly class PayPalResponseDecoder implements ResponseDecoderInterface
      * classified by its status, so a 5xx stays a retryable `ServerException`
      * rather than a `MalformedResponseException`.
      *
+     * A streaming client can lose the connection after the status arrived: an
+     * error answer keeps its class, a 2xx one becomes a `TransportException`,
+     * because the operation may have happened and its result is unknown.
+     *
      * @return array<string, mixed>
      */
     #[\Override]
     public function decode(ResponseInterface $response): array
     {
         $status = $response->getStatusCode();
-        $body = $this->body(response: $response);
 
         if ($status >= self::HTTP_SUCCESS_MINIMUM && $status <= self::HTTP_SUCCESS_MAXIMUM) {
-            return $this->object(body: $body);
+            return $this->object(body: $this->body(response: $response));
         }
 
         try {
-            $payload = $this->object(body: $body);
-        } catch (MalformedResponseException) {
+            $payload = $this->object(body: $this->body(response: $response));
+        } catch (MalformedResponseException|TransportException) {
             $payload = [];
         }
 
@@ -92,11 +96,15 @@ final readonly class PayPalResponseDecoder implements ResponseDecoderInterface
     {
         $stream = $response->getBody();
 
-        if ($stream->isSeekable()) {
-            $stream->rewind();
-        }
+        try {
+            if ($stream->isSeekable()) {
+                $stream->rewind();
+            }
 
-        return $stream->getContents();
+            return $stream->getContents();
+        } catch (\RuntimeException $exception) {
+            throw new TransportException('PayPal response body could not be read', previous: $exception);
+        }
     }
 
     /** @return array<string, mixed> */
