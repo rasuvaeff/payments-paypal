@@ -15,12 +15,15 @@ use Rasuvaeff\Payments\CreateRefundRequest;
 use Rasuvaeff\Payments\JsonRequestBuilder;
 use Rasuvaeff\Payments\MalformedResponseException;
 use Rasuvaeff\Payments\Money;
+use Rasuvaeff\Payments\NotFoundException;
 use Rasuvaeff\Payments\OperationId;
 use Rasuvaeff\Payments\PaymentException;
 use Rasuvaeff\Payments\PaymentMethodReference;
 use Rasuvaeff\Payments\PaymentReference;
 use Rasuvaeff\Payments\PaymentState;
 use Rasuvaeff\Payments\RetrievePaymentRequest;
+use Rasuvaeff\Payments\ServerException;
+use Rasuvaeff\Payments\TransportException;
 use Rasuvaeff\Payments\TransportInterface;
 use Rasuvaeff\PaymentsPayPal\Internal\PayPalMoney;
 use Rasuvaeff\PaymentsPayPal\Internal\PayPalPayload;
@@ -249,6 +252,35 @@ final class PayPalSemanticsTest
         Assert::true($attempt->requestedAmount->equals($representation->requestedAmount));
         Assert::true($attempt->actualAmount?->equals(new Money(minorUnits: 1000, currency: 'USD')) ?? false);
         Assert::same($attempt->createdAt->format(\DATE_ATOM), $representation->createdAt->format(\DATE_ATOM));
+    }
+
+    /** A failed read must not look like a failed refund: the exception names the refund that was made. */
+    #[DataProvider('failedReadProvider')]
+    public function aFailedReadOfAMinimalRefundCarriesTheRefundId(int $status, string $previous): void
+    {
+        $gateway = $this->gateway(transport: $this->transportReturning(
+            new Response(status: 201, body: Fixture::read(name: 'refund-minimal')),
+            new Response(status: $status, body: '{}'),
+        ));
+
+        try {
+            $gateway->createRefund(request: new CreateRefundRequest(
+                operationId: new OperationId(value: 'refund-1'),
+                payment: new PaymentReference(provider: $gateway->provider(), id: 'CAPTURE_1', kind: 'capture'),
+            ));
+            Assert::fail('Expected the failed read to be raised');
+        } catch (TransportException $exception) {
+            Assert::same($exception->getMessage(), 'PayPal accepted the refund, but it could not be read back');
+            Assert::same($exception->details, ['refund_id' => 'REFUND_1']);
+            Assert::same($exception->getPrevious() instanceof \Throwable ? $exception->getPrevious()::class : null, $previous);
+        }
+    }
+
+    /** @return iterable<string, array{int, class-string}> */
+    public static function failedReadProvider(): iterable
+    {
+        yield 'not found' => [404, NotFoundException::class];
+        yield 'unavailable' => [503, ServerException::class];
     }
 
     public function refusesAMinimalRefundAnswerWithoutAUsableIdBeforeTheRead(): void

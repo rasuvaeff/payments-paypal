@@ -65,7 +65,8 @@ Install: `composer require rasuvaeff/payments-paypal`
 - Order create, order capture and capture refund send
   `Prefer: return=representation`; the default `return=minimal` answer lacks
   the purchase unit, `create_time`, captures and refund amount. A minimal
-  refund answer is followed by one `GET /v2/payments/refunds/{id}`.
+  refund answer is followed by one `GET /v2/payments/refunds/{id}`; if it fails,
+  `TransportException` with `details['refund_id']` (the refund was accepted).
 
 ## API
 
@@ -84,7 +85,7 @@ Token providers:
   within a request, not the OAuth round trip per token lifetime.
 - Both caches implement `PayPalInvalidatableAccessTokenProviderInterface`
   (`invalidate()`); the gateway and webhook verifier call it on a 401 and
-  rethrow `UnauthorizedException` without retrying.
+  rethrow `UnauthorizedException` without retrying, also when `invalidate()` fails.
 - `PayPalPsr16TokenProvider(provider, cache, clock, cacheKey, safetyMarginSeconds = 60)`
   requires the optional `psr/simple-cache` (`suggest`, not `require` — install it
   only for this class; every other class works without it).

@@ -306,7 +306,10 @@ going live.
   `PayPalInvalidatableAccessTokenProviderInterface::invalidate()`) and rethrow
   `UnauthorizedException` without retrying; the next call exchanges a fresh
   token after a secret rotation or a revoked token. Retry the operation
-  yourself, with the same idempotency key.
+  yourself, with the same idempotency key. When the cache fails to drop the
+  token, the `401` is still what you get.
+- A PSR-16 token cache that is down costs one token request per call; it does
+  not stop the calls.
 
 ### Single purchase unit, single capture
 
@@ -346,7 +349,9 @@ reserves money — send `Prefer: return=representation`. PayPal's default
 purchase unit, `create_time`, captures or refund amount the adapter maps.
 Should a refund still come back minimal, the adapter reads it once
 (`GET /v2/payments/refunds/{id}`, no `PayPal-Request-Id`) instead of failing
-after the money moved.
+after the money moved. If that read fails, you get a `TransportException` with
+the refund id in `$e->details['refund_id']`: the refund was accepted, so read
+it with `retrieveRefund()` or repeat the call with the same idempotency key.
 
 ## Security
 

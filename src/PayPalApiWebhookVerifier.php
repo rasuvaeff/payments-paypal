@@ -102,7 +102,11 @@ final readonly class PayPalApiWebhookVerifier implements PayPalWebhookVerifierIn
             $payload = $this->responseDecoder->decode(response: $this->transport->send(request: $request));
         } catch (UnauthorizedException $exception) {
             if ($this->accessTokenProvider instanceof PayPalInvalidatableAccessTokenProviderInterface) {
-                $this->accessTokenProvider->invalidate();
+                try {
+                    $this->accessTokenProvider->invalidate();
+                } catch (\Throwable) {
+                    // The caller has to learn about the 401; a token that stays cached costs one more of them.
+                }
             }
 
             throw $exception;

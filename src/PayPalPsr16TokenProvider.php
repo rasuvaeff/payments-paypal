@@ -68,7 +68,11 @@ final readonly class PayPalPsr16TokenProvider implements PayPalInvalidatableAcce
     #[\Override]
     public function authentication(): AuthContext
     {
-        $cached = $this->nonEmptyString(value: $this->cache->get($this->cacheKey));
+        try {
+            $cached = $this->nonEmptyString(value: $this->cache->get($this->cacheKey));
+        } catch (\Throwable) {
+            $cached = null;
+        }
 
         if ($cached !== null) {
             return AuthContext::bearer(token: $cached);
@@ -78,7 +82,11 @@ final readonly class PayPalPsr16TokenProvider implements PayPalInvalidatableAcce
         $lifetime = $token->expiresAt->getTimestamp() - $this->clock->now()->getTimestamp() - $this->safetyMarginSeconds;
 
         if ($lifetime > 0) {
-            $this->cache->set($this->cacheKey, $token->token(), $lifetime);
+            try {
+                $this->cache->set($this->cacheKey, $token->token(), $lifetime);
+            } catch (\Throwable) {
+                // The token is good without the cache; the next call exchanges another one.
+            }
         }
 
         return $token->authentication();

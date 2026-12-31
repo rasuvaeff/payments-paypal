@@ -15,6 +15,7 @@ use Rasuvaeff\Payments\CreateRefundRequest;
 use Rasuvaeff\Payments\Money;
 use Rasuvaeff\Payments\PartialRefundCapability;
 use Rasuvaeff\Payments\PaymentAttempt;
+use Rasuvaeff\Payments\PaymentException;
 use Rasuvaeff\Payments\PaymentGatewayInterface;
 use Rasuvaeff\Payments\PaymentMethodReference;
 use Rasuvaeff\Payments\PaymentProvider;
@@ -29,6 +30,7 @@ use Rasuvaeff\Payments\ResponseDecoderInterface;
 use Rasuvaeff\Payments\RetrievePaymentRequest;
 use Rasuvaeff\Payments\RetrieveRefundRequest;
 use Rasuvaeff\Payments\SandboxCapability;
+use Rasuvaeff\Payments\TransportException;
 use Rasuvaeff\Payments\TransportInterface;
 use Rasuvaeff\Payments\UnauthorizedException;
 use Rasuvaeff\Payments\WebhookCapability;
@@ -190,7 +192,15 @@ final readonly class PayPalGateway implements PaymentGatewayInterface, CaptureGa
         // the refund id, and a retry under a new key would refund twice.
         $minimalId = $this->mapper->minimalRefundId(payload: $payload);
         if ($minimalId !== null) {
-            [$payload, $info] = $this->send(method: 'GET', path: '/v2/payments/refunds/' . $minimalId);
+            try {
+                [$payload, $info] = $this->send(method: 'GET', path: '/v2/payments/refunds/' . $minimalId);
+            } catch (PaymentException $exception) {
+                throw new TransportException(
+                    message: 'PayPal accepted the refund, but it could not be read back',
+                    details: ['refund_id' => $minimalId],
+                    previous: $exception,
+                );
+            }
         }
 
         return $this->mapper->refundAttempt(payload: $payload, operationId: $request->operationId, requestInfo: $info, fallbackPayment: $request->payment, requestedAmount: $request->amount);
@@ -241,7 +251,11 @@ final readonly class PayPalGateway implements PaymentGatewayInterface, CaptureGa
             // Drop a cached token so the next call exchanges a fresh one; never
             // retry here — the caller decides whether to repeat the operation.
             if ($this->accessTokenProvider instanceof PayPalInvalidatableAccessTokenProviderInterface) {
-                $this->accessTokenProvider->invalidate();
+                try {
+                    $this->accessTokenProvider->invalidate();
+                } catch (\Throwable) {
+                    // The caller has to learn about the 401; a token that stays cached costs one more of them.
+                }
             }
 
             throw $exception;
