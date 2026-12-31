@@ -772,6 +772,21 @@ final class PayPalWebhookTest
         verify(fn() => $transport->send(Arg::any()), times: 1);
     }
 
+    public function aFailureToDropTheTokenDoesNotReplaceTheUnauthorizedAnswer(): void
+    {
+        $tokens = Understudy::for(PayPalInvalidatableAccessTokenProviderInterface::class);
+        when(fn() => $tokens->authentication())->returns(AuthContext::bearer(token: 'stale-token'));
+        when(fn() => $tokens->invalidate())->throws(new \RuntimeException('cache down'));
+        $transport = Understudy::for(TransportInterface::class);
+        when(fn() => $transport->send(Arg::any()))->returns(new Response(status: 401, body: '{}'));
+        $factory = new Psr17Factory();
+        $verifier = new PayPalApiWebhookVerifier(webhookId: '8PT597110X687430LKGECATA', accessTokenProvider: $tokens, transport: $transport, requestBuilder: new JsonRequestBuilder(requestFactory: $factory, streamFactory: $factory), responseDecoder: new PayPalResponseDecoder());
+
+        Expect::exception(UnauthorizedException::class);
+
+        $verifier->verify(input: $this->input());
+    }
+
     private function inputAt(?string $transmissionTime): WebhookInput
     {
         $headers = [
