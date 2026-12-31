@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.4.2 — 2026-12-31
 
 - **Fixed:** a cache failure while a revoked token is dropped no longer replaces the `UnauthorizedException` of the gateway and the webhook verifier (#17).
 - **Fixed:** when PayPal answers a refund minimally and the read that follows fails, the exception is a `TransportException` with the refund id in `details['refund_id']` and the cause as its previous one. It used to be the exception of the read, for example `NotFoundException`, which looked like a refund that was not made (#17).
