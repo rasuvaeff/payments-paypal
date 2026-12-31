@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Rasuvaeff\PaymentsPayPal\Tests;
 
 use Nyholm\Psr7\Response;
+use Psr\Http\Message\StreamInterface;
 use Rasuvaeff\Payments\ForbiddenException;
 use Rasuvaeff\Payments\IdempotencyConflictException;
 use Rasuvaeff\Payments\MalformedResponseException;
@@ -14,17 +15,22 @@ use Rasuvaeff\Payments\ProviderDeclinedException;
 use Rasuvaeff\Payments\RateLimitedException;
 use Rasuvaeff\Payments\RefundFailedException;
 use Rasuvaeff\Payments\ServerException;
+use Rasuvaeff\Payments\TransportException;
 use Rasuvaeff\Payments\UnauthorizedException;
 use Rasuvaeff\PaymentsPayPal\PayPalResponseDecoder;
 use Rasuvaeff\PropertyTesting\ArbitraryInterface;
 use Rasuvaeff\PropertyTesting\Classify;
 use Rasuvaeff\PropertyTesting\Gen;
 use Rasuvaeff\PropertyTesting\Property;
+use Rasuvaeff\Understudy\Understudy;
 use Testo\Assert;
 use Testo\Codecov\Covers;
 use Testo\Data\DataProvider;
+use Testo\Data\DataSet;
 use Testo\Expect;
 use Testo\Test;
+
+use function Rasuvaeff\Understudy\when;
 
 #[Test]
 #[Covers(PayPalResponseDecoder::class)]
@@ -102,6 +108,29 @@ final class PayPalResponseDecoderTest
         $payload = (new PayPalResponseDecoder())->decode(response: $response);
 
         Assert::same($payload, ['id' => 'ORDER_1', 'status' => 'CREATED']);
+    }
+
+    #[DataSet([200, false, TransportException::class], 'a successful answer, read')]
+    #[DataSet([200, true, TransportException::class], 'a successful answer, rewind')]
+    #[DataSet([503, false, ServerException::class], 'a server error, read')]
+    #[DataSet([503, true, ServerException::class], 'a server error, rewind')]
+    public function aBodyThatBreaksOffIsAPaymentException(int $status, bool $seekable, string $exceptionClass): void
+    {
+        $lost = new \RuntimeException('Connection lost');
+        $body = Understudy::for(StreamInterface::class);
+        when(static fn() => $body->isSeekable())->returns($seekable);
+        when(static fn() => $body->rewind())->throws($lost);
+        when(static fn() => $body->getContents())->throws($lost);
+        $thrown = null;
+
+        try {
+            (new PayPalResponseDecoder())->decode(response: new Response(status: $status, body: $body));
+        } catch (PaymentException $exception) {
+            $thrown = $exception;
+        }
+
+        Assert::same($thrown instanceof \Rasuvaeff\Payments\PaymentException ? $thrown::class : null, $exceptionClass);
+        Assert::same($thrown?->getPrevious(), $status === 200 ? $lost : null);
     }
 
     public function capsTheProviderMessage(): void

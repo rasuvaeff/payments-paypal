@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.4.1 — 2026-12-31
+
+- **Fixed:** a connection lost while the response body was being read escaped `PayPalResponseDecoder` as a bare `\RuntimeException` instead of a `PaymentException`. A client that hands the response out before its body has arrived can fail there, after the transport has returned. An error answer now keeps the exception of its status (a 503 stays a `ServerException`); a 2xx answer becomes a `TransportException`, because the operation may have happened: repeat it with the same idempotency key (#15).
+
 ## 0.4.0 — 2026-12-05
 
 - **Fixed:** gateways with different credentials no longer share one access token through a common PSR-16 cache (#9). `PayPalGatewayFactory::withSharedCachedOAuth()` stored the token under one constant key whatever the credentials, so with two merchant accounts — or sandbox and live — on one cache the second gateway read the first one's token and created orders on the other account; sandbox and live alternated between 401 and invalidation. Without a `cacheKey` the factory now derives the key from the client id and the API base URI (`rasuvaeff.payments.paypal.access-token.` plus the new `PayPalCredentials::fingerprint()`, 16 hex characters of SHA-256). **Behaviour change:** the `$cacheKey` parameter is `?string` and defaults to `null` instead of `PayPalPsr16TokenProvider::DEFAULT_CACHE_KEY`; after the upgrade a deployment that relied on the default exchanges one new token, and the entry under the old key expires on its own. A key passed explicitly is used unchanged. `PayPalPsr16TokenProvider` built by hand keeps its constant default; its docblock, the README and `llms.txt` now state that the key must differ per client id and environment.
